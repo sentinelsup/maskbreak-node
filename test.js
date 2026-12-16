@@ -373,6 +373,30 @@ test('evaluate sends each new field under its API name, and only when given', as
     assert.deepEqual(failed.calls[0].body, { token: 'tok', fingerprintEventId: 'evt', accountId: 0, event: 'login', loginSucceeded: false, sessionId: 7 });
 });
 
+test('evaluate forwards the loader evidence and reads Mask ID only from the response', async () => {
+    const evidence = { token: 'tok', fingerprintEventId: 'evt', browserProbe: 'sealed', siteId: 'site' };
+    for (const basis of ['graphics', 'browser']) {
+        const device = { mask_id: 'mid_0123456789abcdefghij-_', mask_id_basis: basis, mask_id_times_seen: 2, times_seen: 1 };
+        const { calls, result } = await sent({ ...evidence, maskId: 'forged', mask_id: 'forged', mask_id_times_seen: 9 }, {}, { decision: 'allow', device });
+        assert.deepEqual(calls[0].body, evidence);
+        assert.deepEqual(result.device, device);
+    }
+    assert.equal((await sent(evidence, {}, { decision: 'allow', device: {} })).result.device.mask_id, undefined);
+});
+
+test('evaluate forwards only Web Bot Auth components and preserves the agent match', async () => {
+    const request = { host: 'shop.example', signatureAgent: '"https://agent.example"', signatureInput: 'sig=("@authority")',
+        signature: 'sig=:YWJjZA==:', method: 'GET', path: '/products' };
+    const agent = { id: 'gptbot', name: 'GPTBot', provider: 'OpenAI', type: 'ai_crawler',
+        detection_method: 'self_declared', detection_signals: ['user_agent'] };
+    const input = { token: 'tok', userAgent: 'GPTBot/1.0', recordAgent: true,
+        agentRequest: { ...request, authorization: 'omit', cookie: 'omit' } };
+    const { calls, result } = await sent(input, {}, { decision: 'allow', agent });
+    assert.deepEqual(calls[0].body, { ...input, agentRequest: request });
+    assert.deepEqual(result.agent, agent);
+    await assert.rejects(sent({ ...input, token: ' ' }), /token/);
+});
+
 test('the fixed-list fields are read like the API reads them, and sent in its spelling', async () => {
     for (const event of ['checkout', 'account_recovery']) {
         const { calls } = await sent({ token: 'tok', event });
@@ -399,6 +423,10 @@ test('a value the API would ignore or misread is refused before anything is sent
             [{ tz: 3 }, /tz must be a string/],
             [{ phone: 4420794609 }, /phone must be a string/],
             [{ event: 'login', userAgent: ['Mozilla'] }, /userAgent must be a string/],
+            [{ recordAgent: 'true' }, /recordAgent must be true or false/],
+            [{ agentRequest: [] }, /agentRequest must be an object/],
+            [{ agentRequest: { host: 'shop.example' } }, /agentRequest.signatureAgent/],
+            [{ agentRequest: { host: 'a\nb' } }, /agentRequest.host/],
             [{ event: 'login', ip: { v4: '81.20.33.4' } }, /ip must be a string/],
             [{ event: 'login', sessionId: 'x'.repeat(257) }, /sessionId must be a string or a number of at most 256 characters/],
             [{ event: 'login', sessionId: { id: 1 } }, /sessionId must be/],
@@ -607,7 +635,23 @@ test('the package, its lockfile and its types agree on 0.5.6', () => {
     const types = fs.readFileSync(`${__dirname}/index.d.ts`, 'utf8');
     for (const name of ['setupStatus(): Promise<SetupStatus>', 'warnMissingBrowserPart?: boolean', 'account_takeover?: AccountTakeover',
         'account_event?: AccountEvent', 'phone?: PhoneIntelligence', 'timezone?: TimezoneSignal', 'interface AccountEventInput',
+        'mask_id?: string', "mask_id_basis?: 'graphics' | 'browser'", 'mask_id_times_seen?: number',
         "NetworkSignals extends Pick<LookupNetwork, 'risk_tags' | 'service_tags' | 'ai_bot_range'>", 'ai_agentic?: boolean', 'ai_crawling?: boolean', 'ai_operator?: string', 'risk_tags?: string[]', 'service_tags?: string[]']) {
         assert.ok(types.includes(name), name);
     }
+});
+
+test('the HTTP status survives an unreadable error body', async () => {
+    const previous = global.fetch;
+    try {
+        for (const body of ['<html>upstream</html>', '', 'null', '[]']) {
+            global.fetch = async () => new Response(body, { status: 502 });
+            await assert.rejects(new Sentinel({ apiKey: 'k' }).lookup('192.0.2.1'), error => {
+                assert.equal(error.status, 502);
+                assert.equal(error.body, null);
+                assert.match(error.message, /unreadable error response/);
+                return true;
+            });
+        }
+    } finally { global.fetch = previous; }
 });

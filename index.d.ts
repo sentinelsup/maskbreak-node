@@ -96,6 +96,15 @@ export interface BrowserConsistencyResult {
     machine_profiles?: number;
 }
 
+/** Advisory comparison within one workspace, project and HTTPS origin. The ID is temporary. */
+export type CrossBrowserComparison = (
+    | { basis: 'account'; window_hours: 168 }
+    | { basis: 'network'; window_hours: 24 }
+) & { webgpu: boolean } & (
+    | { status: 'observed' | 'possible_match'; id: string; browsers: string[] }
+    | { status: 'ambiguous'; id?: never; browsers?: never }
+);
+
 export interface DeviceSignals {
     /** True when browser tampering and bot checks returned valid results. Informational. */
     complete?: boolean;
@@ -103,6 +112,26 @@ export interface DeviceSignals {
      *  checked, even when its compatibility boolean is false. */
     checked_signals?: DeviceCheckedSignal[];
     antidetect: boolean;
+    /** Matched antidetect browser product name when identified (e.g. "AdsPower", "GoLogin", "Dolphin Anty", "Multilogin", "Kameleo", "MoreLogin", "ixBrowser", "BitBrowser", "Nstbrowser", "Undetectable", "Incogniton"). */
+    antidetect_product?: string;
+    /** Confidence for antidetect_product: "confirmed" on a direct signature match with clean controls, or "likely" on a shared fork artifact. */
+    antidetect_confidence?: 'confirmed' | 'likely';
+    /** Ready-to-display verdict summary when antidetect_product is present, e.g. 'Antidetect browser "AdsPower" detected'. */
+    antidetect_label?: string;
+    /** Identified browser automation framework when matched (e.g. "Playwright", "Puppeteer", "Selenium"). */
+    automation_tool?: string;
+    /** Machine-readable first-party probe signal IDs that fired for this visit. */
+    probe_signals?: string[];
+    /** Desktop Chromium extension availability. This optional check never changes the verdict. */
+    bot_anti_detect_chrome?: 'has_extension' | 'no_extension' | 'unavailable';
+    /** Optional on eligible live visits. Never use as proof of identity. */
+    cross_browser?: CrossBrowserComparison;
+    /** Mask ID on eligible live checks, scoped to one workspace, project and HTTPS origin. Advisory only. */
+    mask_id?: string;
+    /** Graphics profiles can match across browsers. The fallback is browser-specific. */
+    mask_id_basis?: 'graphics' | 'browser';
+    /** Distinct verified visits with this Mask ID in the past 90 days, including this visit. */
+    mask_id_times_seen?: number;
     automation: boolean;
     emulator: boolean;
     virtual_machine: boolean;
@@ -275,6 +304,26 @@ export interface TimezoneSignal {
     checked: boolean;
 }
 
+/** Web Bot Auth components of the original request to your application. */
+export interface AgentRequest {
+    host: string;
+    signatureAgent: string;
+    signatureInput: string;
+    signature: string;
+    method?: string;
+    path?: string;
+}
+
+/** A match describes the agent. A claimed User-Agent alone does not verify its identity. */
+export interface AgentIdentity {
+    id: string;
+    name: string;
+    provider: string | null;
+    type: 'ai_agent' | 'ai_assistant' | 'ai_crawler' | 'crawler' | 'automation' | 'other';
+    detection_method: 'signed' | 'self_declared' | 'inferred';
+    detection_signals: ('cryptographic' | 'user_agent' | 'device' | 'network')[];
+}
+
 export interface EvaluateResult {
     /** "allow" | "review" | "block" — route on this */
     decision: 'allow' | 'review' | 'block';
@@ -290,6 +339,8 @@ export interface EvaluateResult {
     ip: string | null;
     country: string | null;
     network: NetworkSignals;
+    /** Present when the request matches a known agent, crawler or automation tool. */
+    agent?: AgentIdentity;
     /** Present only when fingerprintEventId was supplied */
     device?: DeviceSignals;
     /** Present when accountId was supplied with a live key (since 18 October 2026) */
@@ -450,8 +501,11 @@ export interface EvaluateInput {
     /** With an event: your own session ID, at most 256 characters. Only a keyed hash of
      *  it leaves Maskbreak. */
     sessionId?: string | number;
-    /** With an event: the visitor's User-Agent header as your server received it. */
+    /** The visitor's User-Agent header as your server received it. */
     userAgent?: string;
+    agentRequest?: AgentRequest;
+    /** Count and record an otherwise silent tokenless agent match. Token requirements still apply. */
+    recordAgent?: boolean;
     /** With an event: the visitor's IP address as your server saw it; used only when
      *  the network token gave no address, and never changes the network verdict. */
     ip?: string;
@@ -462,6 +516,13 @@ export interface EvaluateInput {
     verificationType?: 'email' | 'sms' | 'phone_call' | 'app' | 'push' | 'security_key' | 'captcha';
     /** With event 'verification': which action the verification belonged to. */
     verifiedEvent?: 'login' | 'signup' | 'password_change' | 'account_change';
+    /** Sealed antidetect browser probe envelope (`browserProbe` from Sentinel.collect(),
+     *  or the form's `sentinel_probe` field) for named antidetect & stealth automation checks. */
+    browserProbe?: string;
+    /** Optional workspace project ID (positive integer) for multi-site attribution. */
+    projectId?: number;
+    /** Optional public site ID (`site_...`) to attribute the check to a project. */
+    siteId?: string;
 }
 
 /** An account event your server reports on its own (since 0.5.0): password_change,

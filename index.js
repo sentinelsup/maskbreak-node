@@ -19,7 +19,10 @@ const DEFAULT_ENDPOINT = 'https://maskbreak.com';
 // package. A runtime without require (a sandbox, an odd bundler) sends the
 // name alone.
 const USER_AGENT = (() => {
-    try { return `sentinel-node/${require('./package.json').version}`; } catch (_) { return 'sentinel-node'; }
+    if (typeof require !== 'function') return 'sentinel-node';
+    const { version } = require('./package.json');
+    if (typeof version !== 'string' || !version) throw new Error('Sentinel SDK version is missing from package.json');
+    return `sentinel-node/${version}`;
 })();
 
 class SentinelError extends Error {
@@ -73,11 +76,10 @@ const CHOICES = {
     verificationType: [['email', 'sms', 'phone_call', 'app', 'push', 'security_key', 'captcha'], 'the API ignores any other value'],
     verifiedEvent: [['login', 'signup', 'password_change', 'account_change'], 'the API ignores any other value']
 };
-// The API reads only a real boolean here (or the text "true"/"false" from a
-// form body); anything else silently becomes "not known".
-const BOOLEANS = ['loginSucceeded', 'succeeded'];
+// These fields require JSON booleans. A string must never enable recording.
+const BOOLEANS = ['loginSucceeded', 'succeeded', 'recordAgent'];
 // The API reads these only when they are strings.
-const STRINGS = ['tz', 'phone', 'userAgent', 'ip'];
+const STRINGS = ['tz', 'phone', 'userAgent', 'ip', 'browserProbe', 'siteId'];
 // The API drops a longer session ID without a word (the device then stands in
 // for the session).
 const MAX_SESSION_ID = 256;
@@ -113,6 +115,23 @@ function evaluateBody(input) {
         if (typeof input[name] !== 'string') throw new SentinelError(`Sentinel.evaluate: ${name} must be a string.`);
         body[name] = input[name];
     }
+    if (given(input.agentRequest)) {
+        const request = input.agentRequest;
+        if (typeof request !== 'object' || Array.isArray(request)) {
+            throw new SentinelError('Sentinel.evaluate: agentRequest must be an object.');
+        }
+        // Copy only the original request components used by Web Bot Auth.
+        // A server's complete headers can include cookies and credentials.
+        body.agentRequest = {};
+        for (const name of ['host', 'signatureAgent', 'signatureInput', 'signature', 'method', 'path']) {
+            const value = request[name];
+            if ((name === 'method' || name === 'path') && !given(value)) continue;
+            if (typeof value !== 'string' || !value.trim() || /[\r\n]/.test(value)) {
+                throw new SentinelError(`Sentinel.evaluate: agentRequest.${name} must be a non-empty, single-line string.`);
+            }
+            body.agentRequest[name] = value;
+        }
+    }
     if (picked.event) body.event = picked.event;
     for (const name of BOOLEANS) {
         if (!given(input[name])) continue;
@@ -125,6 +144,13 @@ function evaluateBody(input) {
             throw new SentinelError(`Sentinel.evaluate: sessionId must be a string or a number of at most ${MAX_SESSION_ID} characters; for a longer session value, send a shorter ID for the session (a hash of it, for example).`);
         }
         body.sessionId = id;
+    }
+    if (given(input.projectId)) {
+        const pid = input.projectId;
+        if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid < 1) {
+            throw new SentinelError('Sentinel.evaluate: projectId must be a positive integer.');
+        }
+        body.projectId = pid;
     }
     for (const name of ['reason', 'verificationType', 'verifiedEvent']) {
         if (picked[name]) body[name] = picked[name];
@@ -139,14 +165,22 @@ const isTestToken = token => typeof token === 'string' && token.startsWith('test
 // Checks that arrive without the browser part (the dashboard's
 // missing_device) are a broken integration that is easy to miss. Said once
 // per process, never with the key or anything about the visitor.
-const MISSING_BROWSER_PART_WARNING = 'Sentinel: a check was sent without fingerprintEventId, so Maskbreak checks it without the browser part (bots, fake browsers and emulators go unchecked): keep the script on the page with your form and forward its sentinel_fp field (or the fingerprintEventId from Sentinel.collect()) as fingerprintEventId. Shown once per process; new Sentinel({ warnMissingBrowserPart: false }) turns it off.';
+const MISSING_BROWSER_PART_WARNING = 'Sentinel: a check was sent without fingerprintEventId, so Maskbreak checks it without the browser part (device checks for automation, fake browsers and emulators are skipped): keep the script on the page with your form and forward its sentinel_fp field (or the fingerprintEventId from Sentinel.collect()) as fingerprintEventId. Shown once per process; new Sentinel({ warnMissingBrowserPart: false }) turns it off.';
 let warnedMissingBrowserPart = false;
 function warnMissingBrowserPartOnce() {
     if (warnedMissingBrowserPart) return;
+    if (typeof console === 'undefined' || !console || typeof console.warn !== 'function') return;
     warnedMissingBrowserPart = true;
     try {
-        if (typeof console !== 'undefined' && console && typeof console.warn === 'function') console.warn(MISSING_BROWSER_PART_WARNING);
-    } catch (_) { /* a warning never fails a check */ }
+        console.warn(MISSING_BROWSER_PART_WARNING);
+    } catch {
+        // A host with a broken warning sink must still be able to check a visit.
+        warnedMissingBrowserPart = false;
+        if (typeof process !== 'undefined' && typeof process.emitWarning === 'function') {
+            process.emitWarning(MISSING_BROWSER_PART_WARNING);
+            warnedMissingBrowserPart = true;
+        }
+    }
 }
 
 class Sentinel {
@@ -225,7 +259,7 @@ class Sentinel {
             });
         } catch (err) {
             clearTimeout(abortTimer);
-            if (err.name === 'AbortError') {
+            if (err && err.name === 'AbortError') {
                 throw new SentinelError(`Sentinel: request timed out after ${this.timeoutMs}ms`);
             }
             throw new SentinelError(`Sentinel: network error — ${this._scrub(err && err.message)}`);
@@ -239,12 +273,18 @@ class Sentinel {
                 clearTimeout(abortTimer);
                 throw new SentinelError(`Sentinel: request timed out after ${this.timeoutMs}ms`);
             }
-            json = null;
+            const message = res.ok ? 'invalid JSON response from API'
+                : `API returned ${res.status} with an unreadable error response`;
+            throw new SentinelError('Sentinel: ' + message, { status: res.status, body: null });
         } finally {
             clearTimeout(abortTimer);
         }
 
         if (!res.ok) {
+            if (!json || typeof json !== 'object' || Array.isArray(json)) {
+                throw new SentinelError(`Sentinel: API returned ${res.status} with an unreadable error response`,
+                    { status: res.status, body: null });
+            }
             throw new SentinelError(
                 `Sentinel: API returned ${res.status}${json && json.error ? ` — ${json.error}` : ''}`,
                 { status: res.status, body: json }
@@ -289,7 +329,9 @@ class Sentinel {
      *   succeeded (absent = pending)
      * @param {string|number} [input.sessionId] — with an event: your own session ID (at most 256 characters;
      *   only a keyed hash of it leaves Maskbreak)
-     * @param {string} [input.userAgent] — with an event: the visitor's User-Agent header as your server received it
+     * @param {string} [input.userAgent] — the visitor's User-Agent header as your server received it
+     * @param {object} [input.agentRequest] — original host, signatureAgent, signatureInput and signature, optionally method and path
+     * @param {boolean} [input.recordAgent] — count and record an otherwise silent tokenless agent match
      * @param {string} [input.ip] — with an event: the visitor's address as your server saw it (used only when the
      *   network token gave none)
      * @param {'user'|'forgot'|'forced'} [input.reason] — with event 'password_change'
@@ -389,7 +431,7 @@ module.exports.SentinelError = SentinelError;
  * @property {string|null} ip
  * @property {string|null} country — 2-letter country code
  * @property {object} network — { vpn, proxy, privacy_relay, datacenter, anonymous, tor, residential, service }; privacy_relay (since 2026-10-10) is true for Apple's iCloud Private Relay, which is review on its own
- * @property {object} [device] — { antidetect, automation, emulator, virtual_machine, incognito, visitor_id, tampering_score, ... } when fingerprintEventId was supplied
+ * @property {object} [device] — { antidetect, antidetect_product, antidetect_confidence, antidetect_label, automation, automation_tool, emulator, virtual_machine, incognito, visitor_id, tampering_score, probe_signals, ... } when fingerprintEventId was supplied
  * @property {string[]} reasons — machine-readable reason codes (vpn_detected, proxy_detected, privacy_relay, ...)
  * @property {number} evaluated_in_ms
  * @property {EmailSignals} [email] — present when the optional email input was supplied
