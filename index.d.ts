@@ -1,21 +1,23 @@
 export interface EvaluateDetails {
     ip: string;
     cc: string;
-    vpn: boolean;
-    proxied: boolean;
-    dch: boolean;
-    anon: boolean;
+    vpn: boolean | null;
+    proxied: boolean | null;
+    dch: boolean | null;
+    anon: boolean | null;
+    /** False for incomplete live readings. */
+    complete?: boolean;
     crawler?: boolean;
     service?: string;
-    /** Present (true) only when the Tor exit list matched; read network.tor instead. */
-    tor?: boolean;
 }
 
 export interface DeviceIntel {
     visitorId: string | null;
     browserTampering: boolean;
     botDetected: boolean;
+    /** @deprecated Legacy device hint. Use network.vpn and network.vpn_unconfirmed. */
     vpnDetected: boolean;
+    /** @deprecated Legacy device hint. Use network.proxy and network.proxy_unconfirmed. */
     proxyDetected: boolean;
     torDetected: boolean;
     ipBlocklisted: boolean;
@@ -29,18 +31,23 @@ export interface DeviceIntel {
     highActivity?: boolean;
 }
 
-export interface NetworkSignals extends Pick<LookupNetwork, 'risk_tags' | 'service_tags' | 'ai_bot_range'> {
-    vpn: boolean;
+export interface NetworkSignals {
+    /** Operator-published IP ranges. A range may have more than one published use. */
+    ai_bot_range?: { operator: string; type: 'crawler' | 'agent' | 'mixed'; bots: { name: string; category: string }[] };
+    vpn: boolean | null;
     /** Also true for Apple's iCloud Private Relay (see privacy_relay). */
-    proxy: boolean;
+    proxy: boolean | null;
+    /** Present and true for a possible VPN on a partial or blocked reading. */
+    vpn_unconfirmed?: boolean;
+    /** A possible proxy alone defaults to review. Explicit rules still apply. */
+    proxy_unconfirmed?: boolean;
     /** True when the proxy is Apple's iCloud Private Relay (since 2026-10-10;
      *  sent on every evaluation). On its own it is `review`, never `block`, with
      *  the reason `privacy_relay` instead of `proxy_detected`. */
-    privacy_relay?: boolean;
-    datacenter: boolean;
-    anonymous: boolean;
-    tor: boolean;
-    residential: boolean;
+    privacy_relay?: boolean | null;
+    datacenter: boolean | null;
+    anonymous: boolean | null;
+    residential: boolean | null;
     /** VPN/proxy service name when known; otherwise null. */
     service: string | null;
     /** AI agent or crawler activity observed on the source IP, when measured. */
@@ -48,11 +55,10 @@ export interface NetworkSignals extends Pick<LookupNetwork, 'risk_tags' | 'servi
     ai_crawling?: boolean;
     /** AI operator observed on the source IP, when known. */
     ai_operator?: string;
-    /** False for a partial network reading (higher chance of a wrong answer)
-     *  or when there was no reading. Informational; never changes `decision`. */
+    /** False for a partial or missing network reading. */
     complete?: boolean;
     /** True when a token arrived but the network check could not measure the
-     *  visitor (blocked or stripped measurement). Informational. */
+     *  visitor. Check this even when complete is true. */
     sdk_blocked?: boolean;
 }
 
@@ -122,8 +128,6 @@ export interface DeviceSignals {
     automation_tool?: string;
     /** Machine-readable first-party probe signal IDs that fired for this visit. */
     probe_signals?: string[];
-    /** Desktop Chromium extension availability. This optional check never changes the verdict. */
-    bot_anti_detect_chrome?: 'has_extension' | 'no_extension' | 'unavailable';
     /** Optional on eligible live visits. Never use as proof of identity. */
     cross_browser?: CrossBrowserComparison;
     /** Mask ID on eligible live checks, scoped to one workspace, project and HTTPS origin. Advisory only. */
@@ -167,21 +171,19 @@ export interface DeviceSignals {
 }
 
 export type ReasonCode =
-    | 'vpn_detected' | 'proxy_detected' | 'privacy_relay' | 'datacenter_asn' | 'tor_exit_node'
+    | 'vpn_detected' | 'proxy_detected' | 'privacy_relay' | 'datacenter_asn'
     | 'anonymous_network' | 'antidetect_browser' | 'automation_detected'
     | 'emulator_detected' | 'virtual_machine' | 'ip_blocklisted' | 'private_browsing'
     | 'high_activity_device' | 'multi_account_device' | 'disposable_email' | 'timezone_mismatch'
-    | 'account_new_device' | 'account_many_devices' | 'device_many_accounts' | 'ip_many_accounts'
+    | 'account_new_device' | 'account_many_devices' | 'device_many_accounts' | 'device_account_burst'
+    | 'browser_evidence_unavailable'
     /** Opt-in browser-consistency beta (since 17 October 2026): each raises allow to review, never to block. */
     | 'gpu_inconsistent' | 'antidetect_randomization' | 'antidetect_profile_burst'
-    /** Login protection (since 23 October 2026): a takeover score of 80 or more; raises allow to review, never to block. */
-    | 'account_takeover_risk'
-    /** Email and phone intelligence (since 23 October 2026): a score of 80 or more; each raises allow to review, never to block. */
-    | 'email_high_risk' | 'phone_high_risk';
+    /** Historical responses only. */
+    | 'tor_exit_node' | 'ip_many_accounts' | 'account_takeover_risk' | 'email_high_risk' | 'phone_high_risk';
 
 /** The account network (since 18 October 2026): present when you send
- *  accountId with a live key. Scoped to your account only; shared exits
- *  (VPN, proxy, datacenter, Tor, Apple's relay, mobile carriers) never link. */
+ *  accountId with a live key. New checks only link devices within your workspace. */
 export interface AccountNetwork {
     /** This accountId was checked before, within 90 days. */
     seen_before: boolean;
@@ -194,59 +196,49 @@ export interface AccountNetwork {
     /** Your accounts on this device in 24 h, this one included; 3+ adds
      *  device_many_accounts and raises allow to review. Null without device evidence. */
     device_accounts_24h: number | null;
-    /** Your accounts from this address in 24 h; 3+ adds ip_many_accounts.
-     *  Null when no address was measured or it is a shared exit. */
+    /** @deprecated Historical count. New website checks return null. */
     ip_accounts_24h: number | null;
-    /** Your other accounts sharing a device or an address within 90 days. */
+    /** Accounts that shared a device within 90 days, including any unexpired historical address links. */
     connected_accounts: number;
     connected_by_device: number;
 }
 
-/** low below 50, medium 50 to 79, high 80 and up. */
+/** @deprecated Risk categories from historical provider responses. */
 export type RiskBand = 'low' | 'medium' | 'high';
 
-/** Why email or phone intelligence gave no score (checked: false). invalid, busy and
- *  unavailable use none of the day's email-and-phone checks; test = a test key, a test
- *  token or the sandbox, which never reach the provider. */
+/** Current responses use not_available for live checks and test for test or console checks. */
 export type ContactCheckWhy = 'not_enabled' | 'not_available' | 'quota' | 'invalid' | 'test' | 'busy' | 'unavailable';
 
 export interface EmailSignals {
-    /** True when the address uses a disposable/burner domain (Maskbreak's feed; with
-     *  email and phone intelligence on, also when the provider says so). Sent for an
-     *  address of 3 to 254 characters with an @. */
+    /** True when the address uses a domain on Maskbreak's disposable email list. */
     disposable: boolean;
-    /** Email and phone intelligence (since 23 October 2026): on every email block;
-     *  true when the provider scored the address. */
+    /** Always false for provider scoring. The disposable-domain check runs independently. */
     checked?: boolean;
-    /** 0–100, higher is riskier. Present when checked is true; null when the provider
-     *  answered without a score. 80 or more adds email_high_risk and raises allow to
-     *  review, never to block. */
-    score?: number | null;
-    risk?: RiskBand | null;
-    /** What the score noticed, by name (disposable, free_provider, no_online_accounts,
-     *  young_domain, undeliverable, breaches, fraud_reports, ...; the list can grow). */
-    signals?: string[];
-    online_accounts?: number | null;
-    breaches?: number | null;
-    deliverable?: boolean | null;
-    free_provider?: boolean | null;
-    /** When the domain was registered, as a date (YYYY-MM-DD). */
-    domain_created?: string | null;
-    /** Present when checked is false. */
+    /** Why provider scoring was skipped. */
     why?: ContactCheckWhy;
+    /** @deprecated Historical responses only. */
+    score?: number | null;
+    /** @deprecated Historical responses only. */
+    risk?: RiskBand | null;
+    /** @deprecated Historical responses only. */
+    signals?: string[];
+    /** @deprecated Historical responses only. */
+    online_accounts?: number | null;
+    /** @deprecated Historical responses only. */
+    breaches?: number | null;
+    /** @deprecated Historical responses only. */
+    deliverable?: boolean | null;
+    /** @deprecated Historical responses only. */
+    free_provider?: boolean | null;
+    /** @deprecated Historical responses only. */
+    domain_created?: string | null;
 }
 
-/** Email and phone intelligence (since 23 October 2026): present when you sent phone. */
+/** @deprecated Retained for reading historical responses. */
 export interface PhoneIntelligence {
-    /** True when the provider scored the number. */
     checked: boolean;
-    /** 0–100, higher is riskier. Present when checked is true; null when the provider
-     *  answered without a score. 80 or more adds phone_high_risk and raises allow to
-     *  review, never to block. */
     score?: number | null;
     risk?: RiskBand | null;
-    /** What the score noticed, by name (invalid, disposable, virtual, no_online_accounts,
-     *  fraud_reports, ...; the list can grow). */
     signals?: string[];
     valid?: boolean | null;
     /** mobile, fixed_line, fixed_line_or_mobile, voip, toll_free, premium_rate, ... */
@@ -261,33 +253,22 @@ export interface PhoneIntelligence {
     why?: ContactCheckWhy;
 }
 
-/** Why login protection gave no answer: not_enabled (switched off in Settings),
- *  not_available, no_account_id, test (test keys, test tokens and the sandbox never
- *  reach the provider), busy or unavailable (the rest of the answer is unaffected). */
+/** @deprecated Status codes in historical login and account-event responses. */
 export type LoginProtectionWhy = 'not_enabled' | 'not_available' | 'no_account_id' | 'test' | 'busy' | 'unavailable';
 
-/** Historical login-scoring response, retained for existing consumers. */
+/** @deprecated Retained for reading historical login scores. */
 export interface AccountTakeover {
-    /** True when the login was scored. */
     checked: boolean;
-    /** 0–100, higher is riskier. 80 or more adds account_takeover_risk and raises allow
-     *  to review, never to block. Present when checked is true. */
     score?: number;
     risk?: RiskBand;
-    /** What the score noticed, by name (new_location, new_device_id, new_ip_address, ...;
-     *  the list can grow). */
     signals?: string[];
-    /** Present when checked is false. */
     why?: LoginProtectionWhy;
 }
 
-/** Login protection (since 23 October 2026): present when you sent an account event
- *  (any event but 'login'). No score comes back for these. */
+/** @deprecated Retained for reading historical account-event responses. */
 export interface AccountEvent {
     event: AccountEventName;
-    /** True when login protection took the event. */
     recorded: boolean;
-    /** Present when recorded is false. */
     why?: LoginProtectionWhy;
 }
 
@@ -299,7 +280,7 @@ export interface TimezoneSignal {
     country: string;
     /** True when the zone's country equals the address's country. */
     matches_ip: boolean;
-    /** False on a VPN, proxy, Tor or datacenter exit, where a mismatch is expected and
+    /** False on a VPN, proxy, or datacenter exit, where a mismatch is expected and
      *  nothing is raised: read matches_ip as information then. */
     checked: boolean;
 }
@@ -329,7 +310,7 @@ export interface EvaluateResult {
     decision: 'allow' | 'review' | 'block';
     /** 0–100 weighted risk score */
     risk_score: number;
-    /** Legacy convenience flag: true when VPN, proxy, Tor, antidetect, automation,
+    /** Legacy convenience flag: true when VPN, proxy, antidetect, automation,
      *  emulator or virtual machine fired. A datacenter or anonymous network alone does
      *  not set it, and email, timezone, rules and pins never change it — route on
      *  `decision` instead. It is no gate on its own: a visitor can send the public
@@ -350,7 +331,7 @@ export interface EvaluateResult {
     evaluated_in_ms: number;
     /** Present when the optional `email` input was supplied */
     email?: EmailSignals;
-    /** Present when you sent `phone` (email and phone intelligence, since 23 October 2026) */
+    /** @deprecated Historical response field. */
     phone?: PhoneIntelligence;
     /** @deprecated Historical response field for records created before login scoring was retired. */
     account_takeover?: AccountTakeover;
@@ -389,57 +370,6 @@ export interface EvaluateResult {
     deviceIntel?: DeviceIntel | null;
 }
 
-export interface LookupSignals {
-    vpn: boolean;
-    /** Proxy detected (legacy field spelling) */
-    proxied: boolean;
-    tor: boolean;
-    /** Datacenter hosting (legacy field spelling) */
-    dch: boolean;
-    /** Anonymizing behaviors observed */
-    anon: boolean;
-}
-
-export interface LookupNetwork {
-    /** Operator-published IP ranges. A range may have more than one published use. */
-    ai_bot_range?: { operator: string; type: 'crawler' | 'agent' | 'mixed'; bots: { name: string; category: string }[] };
-    /** Activity observed on the looked-up IP, when reported. */
-    ai_agentic?: boolean;
-    ai_crawling?: boolean;
-    ai_operator?: string;
-    /** Observations about this IP. Absent when the source did not supply them. */
-    risk_tags?: string[];
-    /** Tunnel operators or proxy services observed behind this address. */
-    service_tags?: string[];
-    asn: number | null;
-    org: string | null;
-    country: string | null;
-    city: string | null;
-    /** Cloud provider name, present on a provider-range hit */
-    cloud?: string;
-}
-
-export interface LookupResponse {
-    ip: string;
-    /** Whether our reputation feeds hold data for this IP.
-     *  false does NOT assert the IP is clean. */
-    known: boolean;
-    verdict: 'allow' | 'review' | 'block';
-    /** 0–100 */
-    risk_score: number;
-    /** Null when known is false */
-    signals: LookupSignals | null;
-    rule_matched?: string[];
-    network: LookupNetwork | null;
-    latency_ms: number;
-    /** Engine verdict before an AI policy match or IP exception */
-    engine_verdict?: 'allow' | 'review' | 'block';
-    verdict_source?: 'rules' | 'exception';
-    exception_matched?: string[];
-    /** Present when the call used the per-account sk_test_ key */
-    test?: boolean;
-}
-
 export interface SentinelOptions {
     /** Your Sentinel API key (starts with sk_live_). Get one free at https://maskbreak.com/signup
      *  Omitted: read from the MASKBREAK_API_KEY env var (older SENTINEL_KEY / SENTINEL_API_KEY still work). */
@@ -457,9 +387,9 @@ export interface SentinelOptions {
     warnMissingBrowserPart?: boolean;
 }
 
-/** The `event` values (login protection, since 23 October 2026). */
+/** Action labels accepted by evaluate(). */
 export type EvaluateEvent = 'login' | 'signup' | 'password_change' | 'verification' | 'logout' | 'account_change' | 'checkout' | 'account_recovery';
-/** Every event but 'login': reported to login protection, no score comes back. */
+/** @deprecated Event names in historical AccountEvent responses. Use EvaluateEvent for input. */
 export type AccountEventName = 'signup' | 'password_change' | 'verification' | 'logout' | 'account_change';
 /** The account events evaluate() sends without the network token (since 0.5.0). */
 export type TokenlessEvent = 'password_change' | 'verification' | 'logout' | 'account_change';
@@ -476,45 +406,37 @@ export interface EvaluateInput {
     fingerprintEventId?: string;
     /** Optional account/user id (your own internal ID, never an email) — enables
      *  multi-accounting detection (device.linked_accounts / device.multi_account)
-     *  and the `account` object. Login protection needs it with `event`. */
+     *  and the `account` object with a live key. */
     accountId?: string | number;
-    /** Optional signup email — adds `email.disposable` to the response
-     *  (burner domains escalate allow → review). With email and phone intelligence
-     *  on, also `checked`, `score`, `risk` and `signals`. Never stored or logged. */
+    /** Optional signup email for the disposable-domain check (`email.disposable`). */
     email?: string;
     /** The visitor's IANA time zone: `tz` from Sentinel.collect(), or the form's
      *  sentinel_tz field (since 0.5.0). Adds `timezone`; a country that disagrees with
      *  an ordinary-looking address adds timezone_mismatch (allow → review). */
     tz?: string;
-    /** The visitor's phone number in international format (+ or 00 and the country
-     *  code). With email and phone intelligence on it adds the `phone` object with a
-     *  score (since 0.5.0). Never stored or logged. */
+    /** @deprecated Accepted for compatibility and never sent. */
     phone?: string;
     /** Action label recorded with the check. Read case-insensitively. */
     event?: EvaluateEvent;
     /** With event 'login': whether the password (or other credential) was right. Send
      *  failed attempts too. */
     loginSucceeded?: boolean;
-    /** With event 'password_change' or 'verification': whether it succeeded (absent
-     *  means pending). */
+    /** Outcome of a login, password change or verification. Takes precedence over loginSucceeded. */
     succeeded?: boolean;
-    /** With an event: your own session ID, at most 256 characters. Only a keyed hash of
-     *  it leaves Maskbreak. */
+    /** Optional session identifier, at most 256 characters. Forwarded for compatibility. */
     sessionId?: string | number;
     /** The visitor's User-Agent header as your server received it. */
     userAgent?: string;
     agentRequest?: AgentRequest;
     /** Count and record an otherwise silent tokenless agent match. Token requirements still apply. */
     recordAgent?: boolean;
-    /** With an event: the visitor's IP address as your server saw it; used only when
-     *  the network token gave no address, and never changes the network verdict. */
+    /** Visitor IP forwarded for compatibility. Does not determine the network verdict. */
     ip?: string;
-    /** With event 'password_change': user (the person chose to), forgot (a
-     *  forgotten-password flow) or forced (a reset you required). */
+    /** Password-change reason forwarded for compatibility. */
     reason?: 'user' | 'forgot' | 'forced';
-    /** With event 'verification': how the person was verified. */
+    /** Verification method forwarded for compatibility. */
     verificationType?: 'email' | 'sms' | 'phone_call' | 'app' | 'push' | 'security_key' | 'captcha';
-    /** With event 'verification': which action the verification belonged to. */
+    /** Verified action forwarded for compatibility. */
     verifiedEvent?: 'login' | 'signup' | 'password_change' | 'account_change';
     /** Sealed antidetect browser probe envelope (`browserProbe` from Sentinel.collect(),
      *  or the form's `sentinel_probe` field) for named antidetect & stealth automation checks. */
@@ -563,8 +485,8 @@ export interface SetupStatus {
     /** ISO 8601 time of the latest complete check, or null. */
     last_complete_at: string | null;
     website: { confirmed: boolean; origin: string | null };
-    /** Where and when the page script last reported in, or null. */
-    script_seen: { origin: string; at: string } | null;
+    /** Unverified page report for the confirmed website, or null. */
+    script_seen: { origin: string; at: string; verified?: false } | null;
     site_id: string | null;
     /** Which key made this call. */
     key_type: 'live' | 'test';
@@ -583,12 +505,6 @@ export default class Sentinel {
      *  for the four account events in AccountEventInput), for a value the API would
      *  ignore or misread, and when the API fails. */
     evaluate(input: EvaluateInput | AccountEventInput): Promise<EvaluateResult>;
-    /** Look up an arbitrary public IP address (GET /v1/lookup/{ip}).
-     *  Limited to public cloud-range/Tor evidence; unknown does not mean safe.
-     *  Use evaluate() with a browser token for VPN/proxy evidence.
-     *  Has its own monthly allowance, 30x the plan's checks (no plan has an
-     *  hourly limit since 2026-10-29). */
-    lookup(ip: string): Promise<LookupResponse>;
     /** GET /v1/setup (since 0.5.0): after you submit your form once, whether that check
      *  arrived complete and what to fix. The answer is returned as the API sends it. */
     setupStatus(): Promise<SetupStatus>;

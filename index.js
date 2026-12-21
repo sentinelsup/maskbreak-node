@@ -59,29 +59,22 @@ const given = value => value !== undefined && value !== null && value !== '';
 // sent unchanged.
 const blankToken = value => typeof value === 'string' && value.trim() === '';
 
-// The values `event` takes (login protection, since 23 October 2026). The API
-// reads the name case-insensitively and ignores any other value without a
-// word, so a typo such as "signin" would run the check without login
-// protection: evaluate() refuses it instead (0.5.0).
+// Action labels recorded with a check. Reject unknown names before sending.
 const EVENTS = ['login', 'signup', 'password_change', 'verification', 'logout', 'account_change', 'checkout', 'account_recovery'];
 // Account events a server reports on its own, often with no page in front of
 // it: the API records them without the visit's network token. A login and a
 // signup are visits and still need the token.
 const TOKENLESS_EVENTS = ['password_change', 'verification', 'logout', 'account_change'];
-// Fields with a fixed list of values: the list, and what the API does with
-// any other value (the reason evaluate() refuses it).
 const CHOICES = {
-    event: [EVENTS, 'the API ignores any other value, and the check would run without login protection'],
-    reason: [['user', 'forgot', 'forced'], 'the API reads any other value as user'],
-    verificationType: [['email', 'sms', 'phone_call', 'app', 'push', 'security_key', 'captcha'], 'the API ignores any other value'],
-    verifiedEvent: [['login', 'signup', 'password_change', 'account_change'], 'the API ignores any other value']
+    event: EVENTS,
+    reason: ['user', 'forgot', 'forced'],
+    verificationType: ['email', 'sms', 'phone_call', 'app', 'push', 'security_key', 'captcha'],
+    verifiedEvent: ['login', 'signup', 'password_change', 'account_change']
 };
 // These fields require JSON booleans. A string must never enable recording.
 const BOOLEANS = ['loginSucceeded', 'succeeded', 'recordAgent'];
 // The API reads these only when they are strings.
-const STRINGS = ['tz', 'phone', 'userAgent', 'ip', 'browserProbe', 'siteId'];
-// The API drops a longer session ID without a word (the device then stands in
-// for the session).
+const STRINGS = ['tz', 'userAgent', 'ip', 'browserProbe', 'siteId'];
 const MAX_SESSION_ID = 256;
 
 // The request body for POST /v1/evaluate, and whether this call is one of the
@@ -89,11 +82,11 @@ const MAX_SESSION_ID = 256;
 // for a value the API would ignore or misread; nothing is sent then.
 function evaluateBody(input) {
     const picked = {};
-    for (const [name, [allowed, otherwise]] of Object.entries(CHOICES)) {
+    for (const [name, allowed] of Object.entries(CHOICES)) {
         if (!given(input[name])) continue;
         const value = typeof input[name] === 'string' ? input[name].trim().toLowerCase() : null;
         if (!allowed.includes(value)) {
-            throw new SentinelError(`Sentinel.evaluate: ${name} must be one of ${allowed.join(', ')}; ${otherwise}.`);
+            throw new SentinelError(`Sentinel.evaluate: ${name} must be one of ${allowed.join(', ')}.`);
         }
         picked[name] = value;
     }
@@ -110,6 +103,8 @@ function evaluateBody(input) {
     for (const name of ['fingerprintEventId', 'accountId', 'email']) {
         if (given(input[name])) body[name] = input[name];
     }
+    // Retain legacy validation without sending phone numbers.
+    if (given(input.phone) && typeof input.phone !== 'string') throw new SentinelError('Sentinel.evaluate: phone must be a string.');
     for (const name of STRINGS) {
         if (!given(input[name])) continue;
         if (typeof input[name] !== 'string') throw new SentinelError(`Sentinel.evaluate: ${name} must be a string.`);
@@ -314,31 +309,22 @@ class Sentinel {
      * @param {string} [input.fingerprintEventId] — optional device event id for device signals
      * @param {string|number} [input.accountId] — optional account/user id (from your server-side session, never a form
      *   field): multi-accounting detection and, with a live key, the `account` object (account network).
-     *   Login protection needs it with `event`.
-     * @param {string} [input.email] — optional signup email; adds `email.disposable` to the
-     *   response (burner domains escalate allow → review). With email and phone intelligence on,
-     *   also `email.checked`, `score`, `risk` and `signals`. Never stored or logged.
+     * @param {string} [input.email] — optional signup email for the disposable-domain check
      * @param {string} [input.tz] — the visitor's IANA time zone (`tz` from Sentinel.collect(), or the
      *   form's sentinel_tz field); adds `timezone` when recognised (0.5.0)
-     * @param {string} [input.phone] — the visitor's phone number in international format; with email and
-     *   phone intelligence on, adds the `phone` object with a score (0.5.0)
+     * @param {string} [input.phone] — deprecated, accepted for compatibility and never sent
      * @param {'login'|'signup'|'password_change'|'verification'|'logout'|'account_change'|'checkout'|'account_recovery'} [input.event] —
      *   action label recorded with the visitor check
      * @param {boolean} [input.loginSucceeded] — with event 'login': whether the credential was right
-     * @param {boolean} [input.succeeded] — with event 'password_change' or 'verification': whether it
-     *   succeeded (absent = pending)
-     * @param {string|number} [input.sessionId] — with an event: your own session ID (at most 256 characters;
-     *   only a keyed hash of it leaves Maskbreak)
+     * @param {boolean} [input.succeeded] — outcome of a login, password change or verification, overriding loginSucceeded
+     * @param {string|number} [input.sessionId] — optional session identifier forwarded for compatibility (at most 256 characters)
      * @param {string} [input.userAgent] — the visitor's User-Agent header as your server received it
      * @param {object} [input.agentRequest] — original host, signatureAgent, signatureInput and signature, optionally method and path
      * @param {boolean} [input.recordAgent] — count and record an otherwise silent tokenless agent match
-     * @param {string} [input.ip] — with an event: the visitor's address as your server saw it (used only when the
-     *   network token gave none)
-     * @param {'user'|'forgot'|'forced'} [input.reason] — with event 'password_change'
-     * @param {'email'|'sms'|'phone_call'|'app'|'push'|'security_key'|'captcha'} [input.verificationType] —
-     *   with event 'verification'
-     * @param {'login'|'signup'|'password_change'|'account_change'} [input.verifiedEvent] — with event
-     *   'verification': which action it verified
+     * @param {string} [input.ip] — visitor IP forwarded for compatibility, with no effect on the network verdict
+     * @param {'user'|'forgot'|'forced'} [input.reason] — password-change reason forwarded for compatibility
+     * @param {'email'|'sms'|'phone_call'|'app'|'push'|'security_key'|'captcha'} [input.verificationType] — verification method forwarded for compatibility
+     * @param {'login'|'signup'|'password_change'|'account_change'} [input.verifiedEvent] — verified action forwarded for compatibility
      * @returns {Promise<EvaluateResult>}
      */
     async evaluate(input = {}) {
@@ -359,25 +345,6 @@ class Sentinel {
             throw new SentinelError('Sentinel.evaluate: invalid decision in API response', { body: result });
         }
         return result;
-    }
-
-    /**
-     * Look up an arbitrary public IP address — no browser token needed.
-     * Wraps GET /v1/lookup/{ip}: allow/review/block verdict, 0–100 risk
-     * score and limited public-feed evidence (cloud ranges and Tor).
-     * VPN/proxy evidence needs evaluate() with a browser token; an unknown
-     * IP or false signal is not proof that the visitor is safe.
-     * Has its own monthly allowance, 30x the plan's checks (no plan has an
-     * hourly limit since 2026-10-29).
-     *
-     * @param {string} ip — public IPv4 or IPv6 address, e.g. '185.220.101.34'
-     * @returns {Promise<LookupResponse>}
-     */
-    async lookup(ip) {
-        if (!ip || typeof ip !== 'string') {
-            throw new SentinelError('Sentinel.lookup: ip (public IPv4 or IPv6 address) is required');
-        }
-        return this._request(`/v1/lookup/${encodeURIComponent(ip.trim())}`, { method: 'GET' });
     }
 
     /**
@@ -427,10 +394,10 @@ module.exports.SentinelError = SentinelError;
  * @typedef {object} EvaluateResult
  * @property {'allow'|'review'|'block'} decision — route on this
  * @property {number} risk_score — 0–100 weighted risk score
- * @property {boolean} isSuspicious — legacy flag: true when VPN, proxy, Tor, antidetect, automation, emulator or virtual machine fired (not a datacenter or anonymous network alone); false on the answer to the public test_clean token, so route on `decision` with Sentinel.isFixtureAnswer(), or use shouldBlock()
+ * @property {boolean} isSuspicious — legacy flag: true when VPN, proxy, antidetect, automation, emulator or virtual machine fired (not a datacenter or anonymous network alone); false on the answer to the public test_clean token, so route on `decision` with Sentinel.isFixtureAnswer(), or use shouldBlock()
  * @property {string|null} ip
  * @property {string|null} country — 2-letter country code
- * @property {object} network — { vpn, proxy, privacy_relay, datacenter, anonymous, tor, residential, service }; privacy_relay (since 2026-10-10) is true for Apple's iCloud Private Relay, which is review on its own
+ * @property {object} network — { vpn, proxy, privacy_relay, datacenter, anonymous, residential, service }; privacy_relay (since 2026-10-10) is true for Apple's iCloud Private Relay, which is review on its own
  * @property {object} [device] — { antidetect, antidetect_product, antidetect_confidence, antidetect_label, automation, automation_tool, emulator, virtual_machine, incognito, visitor_id, tampering_score, probe_signals, ... } when fingerprintEventId was supplied
  * @property {string[]} reasons — machine-readable reason codes (vpn_detected, proxy_detected, privacy_relay, ...)
  * @property {number} evaluated_in_ms
@@ -438,7 +405,7 @@ module.exports.SentinelError = SentinelError;
  * @property {object} [account] — the account network (since 2026-10-18): present when accountId was sent with a live key; { seen_before, first_seen, new_device, devices_24h, devices_90d, device_accounts_24h, ip_accounts_24h, connected_accounts, connected_by_device }
  * @property {AccountTakeover} [account_takeover] — historical login score from before this feature was retired
  * @property {AccountEvent} [account_event] — historical account-event provider response
- * @property {PhoneIntelligence} [phone] — email and phone intelligence: present when phone was sent (0.5.0)
+ * @property {PhoneIntelligence} [phone] — historical response field
  * @property {TimezoneSignal} [timezone] — present when a recognised tz was sent and the address's country is known (0.5.0)
  * @property {boolean} [degraded] — true when the network part was unavailable (no or an unreadable token)
  * @property {boolean} [sandbox] — true when the public sk_test_sandbox key answered
@@ -456,25 +423,26 @@ module.exports.SentinelError = SentinelError;
 
 /**
  * @typedef {object} EmailSignals
- * @property {boolean} disposable — the address uses a disposable/burner domain
- * @property {boolean} [checked] — email and phone intelligence: true when the address was scored
- * @property {number|null} [score] — 0–100, higher is riskier (when checked); null when no score came back
- * @property {'low'|'medium'|'high'|null} [risk] — low below 50, medium 50–79, high 80 and up
- * @property {string[]} [signals] — what the score noticed, by name (the list can grow)
- * @property {number|null} [online_accounts]
- * @property {number|null} [breaches]
- * @property {boolean|null} [deliverable]
- * @property {boolean|null} [free_provider]
- * @property {string|null} [domain_created] — a date, YYYY-MM-DD
- * @property {'not_enabled'|'not_available'|'quota'|'invalid'|'test'|'busy'|'unavailable'} [why] — when checked is false
+ * @property {boolean} disposable — the domain is on Maskbreak's disposable email list
+ * @property {boolean} [checked] — false on current responses, independent of the disposable-domain check
+ * @property {'not_enabled'|'not_available'|'quota'|'invalid'|'test'|'busy'|'unavailable'} [why] — current responses use not_available or test
+ * @property {number|null} [score] — historical responses only
+ * @property {'low'|'medium'|'high'|null} [risk] — historical responses only
+ * @property {string[]} [signals] — historical responses only
+ * @property {number|null} [online_accounts] — historical responses only
+ * @property {number|null} [breaches] — historical responses only
+ * @property {boolean|null} [deliverable] — historical responses only
+ * @property {boolean|null} [free_provider] — historical responses only
+ * @property {string|null} [domain_created] — historical responses only
  */
 
 /**
  * @typedef {object} PhoneIntelligence
+ * @deprecated Retained for reading historical responses.
  * @property {boolean} checked — true when the number was scored
- * @property {number|null} [score] — 0–100, higher is riskier (when checked); null when no score came back
- * @property {'low'|'medium'|'high'|null} [risk] — low below 50, medium 50–79, high 80 and up
- * @property {string[]} [signals] — what the score noticed, by name (the list can grow)
+ * @property {number|null} [score] — historical responses only
+ * @property {'low'|'medium'|'high'|null} [risk]
+ * @property {string[]} [signals]
  * @property {boolean|null} [valid]
  * @property {string|null} [line_type] — mobile, fixed_line, voip, ...
  * @property {string|null} [carrier]
@@ -486,17 +454,19 @@ module.exports.SentinelError = SentinelError;
 
 /**
  * @typedef {object} AccountTakeover
- * @property {boolean} checked — true when the login was scored
- * @property {number} [score] — 0–100, higher is riskier; 80 and up adds account_takeover_risk and raises allow to review, never to block
+ * @deprecated Retained for reading historical login scores.
+ * @property {boolean} checked
+ * @property {number} [score]
  * @property {'low'|'medium'|'high'} [risk]
- * @property {string[]} [signals] — what the score noticed, by name (the list can grow)
+ * @property {string[]} [signals]
  * @property {'not_enabled'|'not_available'|'no_account_id'|'test'|'busy'|'unavailable'} [why] — when checked is false
  */
 
 /**
  * @typedef {object} AccountEvent
+ * @deprecated Retained for reading historical account-event responses.
  * @property {'signup'|'password_change'|'verification'|'logout'|'account_change'} event
- * @property {boolean} recorded — true when login protection took the event (no score comes back for these)
+ * @property {boolean} recorded
  * @property {'not_enabled'|'not_available'|'no_account_id'|'test'|'busy'|'unavailable'} [why] — when recorded is false
  */
 
@@ -505,7 +475,7 @@ module.exports.SentinelError = SentinelError;
  * @property {string} reported — the IANA zone that was sent
  * @property {string} country — the country that zone belongs to
  * @property {boolean} matches_ip — the zone's country equals the address's country
- * @property {boolean} checked — false on a VPN, proxy, Tor or datacenter exit, where a mismatch is expected
+ * @property {boolean} checked — false on a VPN, proxy, or datacenter exit, where a mismatch is expected
  */
 
 /**
@@ -518,25 +488,10 @@ module.exports.SentinelError = SentinelError;
  * @property {number} complete_checks
  * @property {string|null} last_complete_at — ISO time of the latest complete check
  * @property {{confirmed: boolean, origin: string|null}} website
- * @property {{origin: string, at: string}|null} script_seen — where and when the page script last reported in
+ * @property {{origin: string, at: string, verified?: false}|null} script_seen — unverified page report for the confirmed website
  * @property {string|null} site_id
  * @property {'live'|'test'} key_type — which key made this call
  * @property {string} docs — a link to the setup guide
- */
-
-/**
- * @typedef {object} LookupResponse
- * @property {string} ip
- * @property {boolean} known — whether our reputation feeds hold data for this IP (false ≠ clean)
- * @property {'allow'|'review'|'block'} verdict
- * @property {number} risk_score — 0–100
- * @property {{vpn: boolean, proxied: boolean, tor: boolean, dch: boolean, anon: boolean}|null} signals — null when known is false
- * @property {{asn: number|null, org: string|null, country: string|null, city: string|null, cloud?: string}|null} network
- * @property {number} latency_ms
- * @property {'allow'|'review'|'block'} [engine_verdict] — present when an exception pin changed `verdict`
- * @property {'exception'} [verdict_source]
- * @property {string[]} [exception_matched]
- * @property {boolean} [test] — present when the call used the per-account sk_test_ key
  */
 
 /**
@@ -549,7 +504,6 @@ module.exports.SentinelError = SentinelError;
  * @property {boolean} anon
  * @property {boolean} [crawler]
  * @property {string} [service]
- * @property {boolean} [tor] — present only when the Tor exit list matched; read network.tor
  */
 
 /**
@@ -557,8 +511,8 @@ module.exports.SentinelError = SentinelError;
  * @property {string|null} visitorId
  * @property {boolean} browserTampering
  * @property {boolean} botDetected
- * @property {boolean} vpnDetected
- * @property {boolean} proxyDetected
+ * @property {boolean} vpnDetected - Deprecated device hint. Use network.vpn.
+ * @property {boolean} proxyDetected - Deprecated device hint. Use network.proxy.
  * @property {boolean} torDetected
  * @property {boolean} ipBlocklisted
  * @property {boolean} incognito
