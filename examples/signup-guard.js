@@ -10,8 +10,8 @@ const sentinel = new Sentinel({ apiKey: process.env.MASKBREAK_API_KEY });
 // Demo-only, in-memory state. Production needs an atomic, persistent counter.
 const signupsByVisitor = new Map();
 
-async function handleSignup({ email, token, fingerprintEventId }) {
-    const result = await sentinel.evaluate({ token, fingerprintEventId });
+async function handleSignup({ token, fingerprintEventId }) {
+    const result = await sentinel.evaluate({ event: 'signup', token, fingerprintEventId });
     const visitorId = result.device && result.device.visitor_id;
 
     // Do not merge unrelated users behind a shared or missing IP into one device.
@@ -27,9 +27,9 @@ async function handleSignup({ email, token, fingerprintEventId }) {
     }
 
     signupsByVisitor.set(identity, prior + 1);
-    console.log(`✓ Accepted signup ${email} (visitor ${identity}, #${prior + 1})`);
+    console.log('✓ Accepted signup');
 }
 
 // Demo
-handleSignup({ email: 'test@example.com', token: 'YOUR_TOKEN_HERE', fingerprintEventId: 'YOUR_EVENT_ID_HERE' })
-    .catch(err => console.error('✗', err.message));
+handleSignup({ token: 'YOUR_TOKEN_HERE', fingerprintEventId: 'YOUR_EVENT_ID_HERE' })
+    .catch(() => console.error('✗ Signup held for review'));

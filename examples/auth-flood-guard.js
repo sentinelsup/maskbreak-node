@@ -1,14 +1,16 @@
 /**
  * Check a login before the password hash runs (credential stuffing, auth floods).
  *
- *   npm install express @sentinelsup/sdk
+ *   npm install express helmet @sentinelsup/sdk
  *
  *   MASKBREAK_API_KEY=sk_live_xxx MASKBREAK_MODE=enforce node examples/auth-flood-guard.js
  */
 const express = require('express');
+const helmet = require('helmet');
 const Sentinel = require('@sentinelsup/sdk');
 
 const app = express();
+app.use(helmet());
 app.use(express.json());
 
 const sentinel = new Sentinel({ apiKey: process.env.MASKBREAK_API_KEY });
@@ -27,9 +29,9 @@ app.post('/api/login', async (req, res) => {
     // never waved through. A used-up month continues, logged, until the 1st.
     let result = null, monthUsedUp = false;
     try {
-        if (token) result = await sentinel.evaluate({ token, fingerprintEventId });
+        if (token) result = await sentinel.evaluate({ event: 'login', token, fingerprintEventId });
     } catch (err) {
-        console.log('[maskbreak] check unavailable:', err.message);
+        console.log('[maskbreak] check unavailable:', err.status || 'unavailable');
         monthUsedUp = err.status === 429 && err.body?.code === 'monthly_quota_exceeded';
     }
     // Never log the email, password or tokens.
@@ -55,4 +57,4 @@ app.post('/api/login', async (req, res) => {
     res.json({ message: 'Authentication proceeding.' });
 });
 
-app.listen(3001, () => console.log('Auth flood guard demo listening on :3001'));
+app.listen(3001, '127.0.0.1', () => console.log('Auth flood guard demo listening on :3001'));

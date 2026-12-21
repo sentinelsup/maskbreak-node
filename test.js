@@ -68,12 +68,11 @@ test('evaluate throws without token', async () => {
     await assert.rejects(() => s.evaluate({}), /token/);
 });
 
-test('lookup throws without ip', async () => {
-    const s = new Sentinel({ apiKey: 'k' });
-    await assert.rejects(() => s.lookup(), /ip/);
+test('no retired address client remains', () => {
+    assert.equal(Sentinel.prototype.lookup, undefined);
 });
 
-test('evaluate passes email through; lookup hits GET /v1/lookup/{ip}', async () => {
+test('evaluate passes email through; setup uses GET /v1/setup', async () => {
     const http = require('node:http');
     const seen = [];
     const srv = http.createServer((req, res) => {
@@ -85,11 +84,11 @@ test('evaluate passes email through; lookup hits GET /v1/lookup/{ip}', async () 
             res.end(req.url === '/v1/evaluate' ? '{"decision":"allow"}' : '{"verdict":"allow"}');
         });
     });
-    await new Promise(resolve => srv.listen(0, resolve));
+    await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
     try {
         const s = new Sentinel({ apiKey: 'sk_live_x', endpoint: `http://127.0.0.1:${srv.address().port}` });
         await s.evaluate({ token: 'test_clean', email: 'a@mailinator.com' });
-        await s.lookup('185.220.101.34');
+        await s.setupStatus();
     } finally {
         srv.close();
     }
@@ -98,7 +97,7 @@ test('evaluate passes email through; lookup hits GET /v1/lookup/{ip}', async () 
     assert.equal(seen[0].url, '/v1/evaluate');
     assert.equal(JSON.parse(seen[0].body).email, 'a@mailinator.com');
     assert.equal(seen[1].method, 'GET');
-    assert.equal(seen[1].url, '/v1/lookup/185.220.101.34');
+    assert.equal(seen[1].url, '/v1/setup');
     assert.equal(seen[1].auth, 'Bearer sk_live_x');
 });
 
@@ -111,7 +110,7 @@ test('every request names the SDK and its version in User-Agent, beside the key'
     };
     try {
         const s = new Sentinel({ apiKey: 'k' });
-        await s.lookup('185.220.101.34');
+        await s.setupStatus();
         await s.evaluate({ token: 'fixture' });
     } finally {
         global.fetch = original;
@@ -141,7 +140,7 @@ test('network failures clear the request timer', async () => {
     global.clearTimeout = value => { cleared = value; };
     try {
         const s = new Sentinel({ apiKey: 'k' });
-        await assert.rejects(s.lookup('192.0.2.1'), /network error/);
+        await assert.rejects(s.setupStatus(), /network error/);
         assert.equal(cleared, timer);
     } finally {
         Object.assign(global, original);
@@ -170,7 +169,7 @@ test('API failures retain the HTTP status and parsed body', async () => {
     const original = global.fetch;
     global.fetch = async () => new Response('{"error":"Quota reached"}', { status: 429 });
     try {
-        await assert.rejects(new Sentinel({ apiKey: 'k' }).lookup('192.0.2.1'), err => {
+        await assert.rejects(new Sentinel({ apiKey: 'k' }).setupStatus(), err => {
             assert.equal(err.status, 429);
             assert.deepEqual(err.body, { error: 'Quota reached' });
             return true;
@@ -194,8 +193,8 @@ test('evaluate rejects missing or invalid decisions instead of silently allowing
                     return true;
                 });
             }
-            // Lookup deliberately retains its limited object-response contract.
-            assert.deepEqual(await s.lookup('192.0.2.1'), body);
+            // Setup keeps its object-response contract.
+            assert.deepEqual(await s.setupStatus(), body);
         }
         for (const decision of ['allow', 'review', 'block']) {
             const body = { decision, isSuspicious: decision !== 'block', engine_decision: 'block' };
@@ -218,7 +217,7 @@ test('body stalls stay inside the request timeout', async () => {
         })
     });
     try {
-        await assert.rejects(new Sentinel({ apiKey: 'k', timeoutMs: 20 }).lookup('192.0.2.1'), /timed out after 20ms/);
+        await assert.rejects(new Sentinel({ apiKey: 'k', timeoutMs: 20 }).setupStatus(), /timed out after 20ms/);
     } finally {
         global.fetch = original;
     }
@@ -249,7 +248,7 @@ test('the API key is trimmed, a key with a line break or space inside is refused
     const realFetch = global.fetch;
     global.fetch = async () => { throw new TypeError('Headers.append: "Bearer sk_live_secret_value_123" is an invalid header value.'); };
     try {
-        await assert.rejects(s.lookup('8.8.8.8'), err => !err.message.includes('sk_live_secret_value_123') && /\[api key\]/.test(err.message));
+        await assert.rejects(s.setupStatus(), err => !err.message.includes('sk_live_secret_value_123') && /\[api key\]/.test(err.message));
     } finally { global.fetch = realFetch; }
 });
 
@@ -275,6 +274,7 @@ function checkoutExample(result) {
     vm.runInNewContext(fs.readFileSync(`${__dirname}/examples/stripe-checkout.js`, 'utf8'), {
         require(name) {
             if (name === 'express') return express;
+            if (name === 'helmet') return () => () => {};
             if (name === 'stripe') return () => ({ paymentIntents: { create: async price => {
                 seen.payments.push(JSON.parse(JSON.stringify(price)));
                 return { client_secret: 'local-fixture' };
@@ -312,7 +312,7 @@ test('checkout example honors final decisions and never pays on unavailable/test
         // The body Sentinel.collect() produces in the browser: { token, fingerprintEventId }.
         await seen.handler({ body: { productId: 'demo', amount: 1, currency: 'eur', token: 'fixture', fingerprintEventId: 'event' } }, res);
         assert.equal(status, expectedStatus);
-        assert.deepEqual(seen.input, { token: 'fixture', fingerprintEventId: 'event' });
+        assert.deepEqual(seen.input, { token: 'fixture', fingerprintEventId: 'event', event: 'checkout' });
         assert.deepEqual(seen.payments, expectedStatus === 200 ? [{ amount: 2000, currency: 'usd' }] : []);
     }
 });
@@ -333,8 +333,7 @@ test('signup example passes device evidence and does not count missing/shared IP
     assert.equal(vm.runInContext('signupsByVisitor.size', context), 0);
 });
 
-// ── 0.5.0: the fields login protection, email and phone intelligence and the
-// time zone read; account events without a token; the missing-browser-part
+// ── 0.5.0: sign-in outcomes and time zones; account events without a token; the missing-browser-part
 // warning; setupStatus(). ────────────────────────────────────────────────────
 
 // Record what evaluate() would send, answering with `answer`.
@@ -357,7 +356,7 @@ async function sent(input, opts = {}, answer = { decision: 'allow' }) {
 test('evaluate sends each new field under its API name, and only when given', async () => {
     const full = {
         token: 'tok', fingerprintEventId: 'evt', accountId: 'u_42', email: 'a@example.com',
-        tz: 'Europe/Tallinn', phone: '+44 20 7946 0958', event: 'login', loginSucceeded: true,
+        tz: 'Europe/Tallinn', event: 'login', loginSucceeded: true,
         succeeded: false, sessionId: 'sess_1', userAgent: 'Mozilla/5.0 (X11)', ip: '81.20.33.4',
         reason: 'forgot', verificationType: 'sms', verifiedEvent: 'login'
     };
@@ -413,9 +412,9 @@ test('a value the API would ignore or misread is refused before anything is sent
     try {
         const s = new Sentinel({ apiKey: 'sk_live_refuse', warnMissingBrowserPart: false });
         const cases = [
-            [{ event: 'signin' }, /event must be one of login, signup, password_change, verification, logout, account_change, checkout, account_recovery; the API ignores any other value/],
+            [{ event: 'signin' }, /event must be one of login, signup, password_change, verification, logout, account_change, checkout, account_recovery\.$/],
             [{ event: 42 }, /event must be one of/],
-            [{ event: 'login', reason: 'expired' }, /reason must be one of user, forgot, forced; the API reads any other value as user/],
+            [{ event: 'login', reason: 'expired' }, /reason must be one of user, forgot, forced\.$/],
             [{ event: 'verification', verificationType: 'totp' }, /verificationType must be one of email, sms, phone_call, app, push, security_key, captcha/],
             [{ event: 'verification', verifiedEvent: 'checkout' }, /verifiedEvent must be one of login, signup, password_change, account_change/],
             [{ event: 'login', loginSucceeded: 'true' }, /loginSucceeded must be true or false/],
@@ -500,7 +499,22 @@ test('a token that is only whitespace counts as missing; a real token is sent un
     }
 });
 
-test('the new answer objects come back as the API sends them', async () => {
+test('legacy phone numbers stay out of requests while email and phone_call verification work', async () => {
+    const expected = { event: 'verification', verificationType: 'phone_call', email: 'a@example.com' };
+    const { calls } = await sent({ ...expected, phone: '+44 20 7946 0958' });
+    assert.deepEqual(calls[0].body, expected);
+});
+
+test('a current login reports the disposable-domain result without provider scores', async () => {
+    const email = { disposable: true, checked: false, why: 'not_available' };
+    const input = { token: 'tok', event: 'login', loginSucceeded: false, accountId: 'u', email: 'a@example.com' };
+    const { result, calls } = await sent(input, {}, { decision: 'review', reasons: ['disposable_email'], email });
+    assert.deepEqual(calls[0].body, input);
+    assert.deepEqual(result.email, email);
+    for (const key of ['account_takeover', 'account_event', 'phone']) assert.equal(result[key], undefined);
+});
+
+test('historical answer objects come back as the API sent them', async () => {
     const answer = {
         decision: 'review', reasons: ['account_takeover_risk', 'phone_high_risk'], degraded: true,
         account_takeover: { checked: true, score: 91, risk: 'high', signals: ['new_location'] },
@@ -590,10 +604,10 @@ test('setupStatus GETs /v1/setup with the key and returns the answer as is', asy
     const http = require('node:http');
     const seen = [];
     const answer = {
-        status: 'missing_device', complete: false, message: 'A check arrived, but the browser part is missing.',
+        status: 'missing_device', complete: true, message: 'A check arrived, but the browser part is missing.',
         next_step: 'Send sentinel_fp as fingerprintEventId.', last_check_at: '2026-10-27T10:00:00.000Z',
-        complete_checks: 0, last_complete_at: null, website: { confirmed: false, origin: null },
-        script_seen: { origin: 'https://shop.example', at: '2026-10-27T09:59:00.000Z' }, site_id: 'site_0123456789abcdef',
+        complete_checks: 1, last_complete_at: '2026-10-27T09:51:00.000Z', website: { confirmed: true, origin: 'https://shop.example' },
+        script_seen: { origin: 'https://shop.example', at: '2026-10-27T09:59:00.000Z', verified: false }, site_id: 'site_0123456789abcdef',
         key_type: 'live', docs: 'https://maskbreak.com/integrate.md', future_field: 1
     };
     const srv = http.createServer((req, res) => {
@@ -626,17 +640,17 @@ test('setupStatus GETs /v1/setup with the key and returns the answer as is', asy
     assert.equal(seen[0].body, '');
 });
 
-test('the package, its lockfile and its types agree on 0.5.6', () => {
+test('the package, its lockfile and its types agree on 0.6.0', () => {
     const fs = require('node:fs');
-    assert.equal(require('./package.json').version, '0.5.6');
+    assert.equal(require('./package.json').version, '0.6.0');
     const lock = require('./package-lock.json');
-    assert.equal(lock.version, '0.5.6');
-    assert.equal(lock.packages[''].version, '0.5.6');
+    assert.equal(lock.version, '0.6.0');
+    assert.equal(lock.packages[''].version, '0.6.0');
     const types = fs.readFileSync(`${__dirname}/index.d.ts`, 'utf8');
     for (const name of ['setupStatus(): Promise<SetupStatus>', 'warnMissingBrowserPart?: boolean', 'account_takeover?: AccountTakeover',
-        'account_event?: AccountEvent', 'phone?: PhoneIntelligence', 'timezone?: TimezoneSignal', 'interface AccountEventInput',
+        'account_event?: AccountEvent', 'phone?: string', 'phone?: PhoneIntelligence', 'timezone?: TimezoneSignal', 'interface AccountEventInput',
         'mask_id?: string', "mask_id_basis?: 'graphics' | 'browser'", 'mask_id_times_seen?: number',
-        "NetworkSignals extends Pick<LookupNetwork, 'risk_tags' | 'service_tags' | 'ai_bot_range'>", 'ai_agentic?: boolean', 'ai_crawling?: boolean', 'ai_operator?: string', 'risk_tags?: string[]', 'service_tags?: string[]']) {
+        'interface NetworkSignals', 'ai_agentic?: boolean', 'ai_crawling?: boolean', 'ai_operator?: string', 'ai_bot_range?:', 'sdk_blocked?: boolean']) {
         assert.ok(types.includes(name), name);
     }
 });
@@ -646,7 +660,7 @@ test('the HTTP status survives an unreadable error body', async () => {
     try {
         for (const body of ['<html>upstream</html>', '', 'null', '[]']) {
             global.fetch = async () => new Response(body, { status: 502 });
-            await assert.rejects(new Sentinel({ apiKey: 'k' }).lookup('192.0.2.1'), error => {
+            await assert.rejects(new Sentinel({ apiKey: 'k' }).setupStatus(), error => {
                 assert.equal(error.status, 502);
                 assert.equal(error.body, null);
                 assert.match(error.message, /unreadable error response/);

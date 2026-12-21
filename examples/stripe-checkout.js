@@ -1,15 +1,17 @@
 /**
  * Block card testing before it hits Stripe (Pre-Intent Defense Pattern).
  *
- *   npm install express stripe @sentinelsup/sdk
+ *   npm install express helmet stripe @sentinelsup/sdk
  *
  *   MASKBREAK_API_KEY=sk_live_xxx STRIPE_KEY=sk_live_xxx node examples/stripe-checkout.js
  */
 const express = require('express');
+const helmet = require('helmet');
 const Stripe = require('stripe');
 const Sentinel = require('@sentinelsup/sdk');
 
 const app = express();
+app.use(helmet());
 app.use(express.json());
 
 const stripe = Stripe(process.env.STRIPE_KEY);
@@ -25,7 +27,7 @@ app.post('/checkout', async (req, res) => {
 
     // 1. Screen the session BEFORE creating a Stripe payment intent.
     try {
-        const result = await sentinel.evaluate({ token, fingerprintEventId });
+        const result = await sentinel.evaluate({ event: 'checkout', token, fingerprintEventId });
 
         // Honor the final decision, including your configured rules and pins.
         if (result.decision === 'block') {
@@ -37,7 +39,7 @@ app.post('/checkout', async (req, res) => {
     } catch (err) {
         // This checkout example pauses on unavailable checks; choose and document
         // your own retry/review policy instead of treating failures as approval.
-        console.error('[maskbreak] evaluate failed', err.message);
+        console.error('[maskbreak] evaluate failed', err.status || 'unavailable');
         return res.status(503).json({ error: 'Payment verification unavailable. Try again.' });
     }
 
@@ -46,6 +48,6 @@ app.post('/checkout', async (req, res) => {
     res.json({ clientSecret: intent.client_secret });
 });
 
-app.listen(3000, () => console.log('Stripe + Maskbreak demo on :3000'));
+app.listen(3000, '127.0.0.1', () => console.log('Stripe + Maskbreak demo on :3000'));
 
 
