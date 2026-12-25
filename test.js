@@ -375,7 +375,8 @@ test('evaluate sends each new field under its API name, and only when given', as
 test('evaluate forwards the loader evidence and reads Mask ID only from the response', async () => {
     const evidence = { token: 'tok', fingerprintEventId: 'evt', browserProbe: 'sealed', siteId: 'site' };
     for (const basis of ['graphics', 'browser']) {
-        const device = { mask_id: 'mid_0123456789abcdefghij-_', mask_id_basis: basis, mask_id_times_seen: 2, times_seen: 1 };
+        const device = { mask_id: 'mid_0123456789abcdefghij-_', mask_id_basis: basis, mask_id_exact: basis === 'graphics',
+            ...(basis === 'graphics' ? { mask_id_browsers: ['Chrome', 'Safari'] } : {}), mask_id_times_seen: 2, times_seen: 1 };
         const { calls, result } = await sent({ ...evidence, maskId: 'forged', mask_id: 'forged', mask_id_times_seen: 9 }, {}, { decision: 'allow', device });
         assert.deepEqual(calls[0].body, evidence);
         assert.deepEqual(result.device, device);
@@ -640,14 +641,14 @@ test('setupStatus GETs /v1/setup with the key and returns the answer as is', asy
     assert.equal(seen[0].body, '');
 });
 
-test('the package, its lockfile and its types agree on 0.6.0', () => {
+test('the package, its lockfile and its types agree on 0.6.1', () => {
     const fs = require('node:fs');
-    assert.equal(require('./package.json').version, '0.6.0');
+    assert.equal(require('./package.json').version, '0.6.1');
     const lock = require('./package-lock.json');
-    assert.equal(lock.version, '0.6.0');
-    assert.equal(lock.packages[''].version, '0.6.0');
+    assert.equal(lock.version, '0.6.1');
+    assert.equal(lock.packages[''].version, '0.6.1');
     const types = fs.readFileSync(`${__dirname}/index.d.ts`, 'utf8');
-    for (const name of ['setupStatus(): Promise<SetupStatus>', 'warnMissingBrowserPart?: boolean', 'account_takeover?: AccountTakeover',
+    for (const name of ['setupStatus(): Promise<Sentinel.SetupStatus>', 'warnMissingBrowserPart?: boolean', 'account_takeover?: AccountTakeover',
         'account_event?: AccountEvent', 'phone?: string', 'phone?: PhoneIntelligence', 'timezone?: TimezoneSignal', 'interface AccountEventInput',
         'mask_id?: string', "mask_id_basis?: 'graphics' | 'browser'", 'mask_id_times_seen?: number',
         'interface NetworkSignals', 'ai_agentic?: boolean', 'ai_crawling?: boolean', 'ai_operator?: string', 'ai_bot_range?:', 'sdk_blocked?: boolean']) {

@@ -1,0 +1,13 @@
+{
+    "compilerOptions": {
+        "module": "nodenext",
+        "target": "es2022",
+        "strict": true,
+        "noEmit": true,
+        "allowJs": true,
+        "checkJs": true,
+        "types": [],
+        "paths": { "@sentinelsup/sdk": ["../index.d.ts"] }
+    },
+    "files": ["module.mts", "commonjs.cts", "plain.cjs"]
+}

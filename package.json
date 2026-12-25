@@ -1,6 +1,6 @@
 {
   "name": "@sentinelsup/sdk",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Official Node.js SDK for Maskbreak. Check signups, logins and checkouts using network and browser evidence.",
   "keywords": [
     "fraud-detection",
@@ -37,6 +37,10 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test.js"
+    "test": "node --test test.js",
+    "test:types": "tsc -p type-check"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   }
 }
