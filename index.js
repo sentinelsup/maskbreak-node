@@ -306,7 +306,7 @@ class Sentinel {
      * @param {string} [input.token] — Sentinel client-side token from the frontend SDK. Required, except
      *   for the account events password_change, verification, logout and account_change (0.5.0); a
      *   token that is only whitespace counts as missing (0.5.2)
-     * @param {string} [input.fingerprintEventId] — optional device event id for device signals
+     * @param {string} [input.fingerprintEventId] — the result of the device check (sentinel_fp in a form)
      * @param {string|number} [input.accountId] — optional account/user id (from your server-side session, never a form
      *   field): multi-accounting detection and, with a live key, the `account` object (account network).
      * @param {string} [input.email] — optional signup email for the disposable-domain check
@@ -392,13 +392,13 @@ module.exports.SentinelError = SentinelError;
 
 /**
  * @typedef {object} EvaluateResult
- * @property {'allow'|'review'|'block'} decision — route on this
- * @property {number} risk_score — 0–100 weighted risk score
+ * @property {'allow'|'review'|'block'} decision — route on this; review means challenge: ask for one more step
+ * @property {number} risk_score — deprecated, leaves the API on 2027-03-31; use decision and reasons
  * @property {boolean} isSuspicious — legacy flag: true when VPN, proxy, antidetect, automation, emulator or virtual machine fired (not a datacenter or anonymous network alone); false on the answer to the public test_clean token, so route on `decision` with Sentinel.isFixtureAnswer(), or use shouldBlock()
  * @property {string|null} ip
  * @property {string|null} country — 2-letter country code
  * @property {object} network — { vpn, proxy, privacy_relay, datacenter, anonymous, residential, service }; privacy_relay (since 2026-10-10) is true for Apple's iCloud Private Relay, which is review on its own
- * @property {object} [device] — { antidetect, antidetect_product, antidetect_confidence, antidetect_label, automation, automation_tool, emulator, virtual_machine, incognito, visitor_id, tampering_score, probe_signals, ... } when fingerprintEventId was supplied
+ * @property {object} [device] — { antidetect, antidetect_product, antidetect_confidence, antidetect_label, automation, automation_tool, emulator, virtual_machine, incognito, visitor_id, probe_signals, ... } when fingerprintEventId was supplied
  * @property {string[]} reasons — machine-readable reason codes (vpn_detected, proxy_detected, privacy_relay, ...)
  * @property {number} evaluated_in_ms
  * @property {EmailSignals} [email] — present when the optional email input was supplied
@@ -511,14 +511,14 @@ module.exports.SentinelError = SentinelError;
  * @property {string|null} visitorId
  * @property {boolean} browserTampering
  * @property {boolean} botDetected
- * @property {boolean} vpnDetected - Deprecated device hint. Use network.vpn.
- * @property {boolean} proxyDetected - Deprecated device hint. Use network.proxy.
- * @property {boolean} torDetected
+ * @property {boolean} vpnDetected - Deprecated, repeats network.vpn since 2026-12-24.
+ * @property {boolean} proxyDetected - Deprecated, repeats network.proxy since 2026-12-24.
+ * @property {boolean} [torDetected] - Deprecated, no longer returned. A Tor exit sets network.proxy.
  * @property {boolean} ipBlocklisted
  * @property {boolean} incognito
  * @property {boolean} virtualMachine
  * @property {boolean} emulator
- * @property {number} [tamperingScore]
+ * @property {number} [tamperingScore] - Deprecated, the same number as device.tampering_score.
  * @property {boolean} [privacySettings]
  * @property {boolean} [highActivity]
  */

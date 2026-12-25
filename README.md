@@ -131,6 +131,15 @@ Since v0.3.3, `new Sentinel()` without a key reads `MASKBREAK_API_KEY` from the 
 
 ## What's new
 
+### 0.6.1
+
+- The TypeScript types work in projects with ES modules, and an editor shows
+  them in plain JavaScript too.
+- The types include `mask_id_exact` and `mask_id_browsers`. See
+  [Mask ID](#mask-id).
+- The Google sign-in example checks the `audience`. If you copied it, add that
+  line. Without it your handler accepts a sign-in made for another app.
+
 ### 0.6.0
 
 **Breaking changes.** Remove calls to the retired `lookup` method and imports
@@ -197,12 +206,11 @@ arrays of historical IP lookup tags (`network.risk_tags`, `network.service_tags`
 
 ## What you get back
 
-Illustrative response. The VPN/proxy service name is returned only when known; otherwise it is `null`. Device fields require available device intelligence, not just a supplied event ID.
+Illustrative response. The VPN/proxy service name is returned only when known; otherwise it is `null`. Device fields require a device check that we could read, not just a supplied `fingerprintEventId`.
 
 ```ts
 {
-  decision: 'review',          // 'allow' | 'review' | 'block' — route on this
-  risk_score: 20,              // 0–100
+  decision: 'review',          // 'allow' | 'review' (challenge) | 'block' — route on this
   isSuspicious: true,          // legacy flag, false on a test_clean answer; route on decision instead
   ip: '198.51.100.18',
   country: 'NL',
@@ -210,18 +218,21 @@ Illustrative response. The VPN/proxy service name is returned only when known; o
     vpn: true, proxy: false, privacy_relay: false, datacenter: true, anonymous: true,
     residential: false, service: 'PROTON_VPN'
   },
-  device: {                    // when fingerprintEventId resolves to device data
+  device: {                    // when we could read the device check
     antidetect: false,         // antidetect browser detected
     antidetect_product: undefined,    // named browser when matched (e.g. 'AdsPower', 'GoLogin', 'Dolphin Anty')
     antidetect_confidence: undefined, // 'confirmed' | 'likely'
     antidetect_label: undefined,      // e.g. 'Antidetect browser "AdsPower" detected'
     automation: false,         // bot / browser automation (plus automation_tool when named)
     emulator: false, virtual_machine: false, incognito: false,
-    ip_blocklisted: false, visitor_id: 'abc123', tampering_score: 0
+    visitor_id: 'abc123'       // random ID for this browser in your workspace
   },
   reasons: ['vpn_detected', 'datacenter_asn']  // machine-readable codes
 }
 ```
+
+`risk_score`, `policy_score` and `device.tampering_score` are deprecated. They
+leave API answers on 31 March 2027. Use `decision` and `reasons`.
 
 Try the live sample (same shape, no key needed):
 `curl "https://maskbreak.com/v1/evaluate/sample?scenario=vpn"`
@@ -445,7 +456,10 @@ check without `event` counts as its own use.
 
 ```js
 app.post('/auth/google', async (req, res) => {
-  const ticket = await googleClient.verifyIdToken({ idToken: req.body.credential });
+  const ticket = await googleClient.verifyIdToken({
+    idToken: req.body.credential,
+    audience: process.env.GOOGLE_CLIENT_ID // refuse a sign-in made for another app
+  });
 
   const result = await check({ ...evidence(req.body), event: 'signup' });
   if (result && (result.decision === 'block' || Sentinel.isFixtureAnswer(result))) return res.status(403).json({ error: 'signup_blocked' });
@@ -461,7 +475,7 @@ app.post('/auth/google', async (req, res) => {
 // already behind another of your accounts. The API alone answers review for
 // that visit (a VPN is review; a shared device adds the multi_account_device
 // reason without changing the decision). device.multi_account needs the
-// accountId you pass and a resolved device event. shouldBlock() throws like
+// accountId you pass and a readable device check. shouldBlock() throws like
 // evaluate(): call it inside try/catch.
 const blocked = await sentinel.shouldBlock(
   { token, fingerprintEventId, accountId: user.id },
@@ -527,7 +541,7 @@ if (setup.next_step) console.log('Next:', setup.next_step);
 
 | Field | What it says |
 |---|---|
-| `status` | What the latest check showed: `waiting` (no check in the last 7 days, and none complete before), `complete` (both parts, live key), `missing_network` (no network token), `network_unavailable` (a token that could not be read), `missing_device` (no browser event id), `device_unavailable` (a browser event that could not be verified), `test_mode` (a test token, or the test key without both parts), `test_complete` (the test key with both parts: swap in the live key), `ip_restricted`, `rate_limited` (an hourly limit; no account has one since 29 October 2026), `monthly_quota_exceeded` (this month's checks are used up: `next_step` links to the plan that raises the allowance) or `request_failed` |
+| `status` | What the latest check showed: `waiting` (no check in the last 7 days, and none complete before), `complete` (both parts, live key), `missing_network` (no network token), `network_unavailable` (a token that could not be read), `missing_device` (no device check result), `device_unavailable` (a result that could not be read), `test_mode` (a test token, or the test key without both parts), `test_complete` (the test key with both parts: swap in the live key), `ip_restricted`, `rate_limited` (an hourly limit; no account has one since 29 October 2026), `monthly_quota_exceeded` (this month's checks are used up: `next_step` links to the plan that raises the allowance) or `request_failed` |
 | `complete` | At least one complete live-key check has arrived |
 | `message` / `next_step` | What the latest check showed, and what to do next (`null` when nothing is left) |
 | `last_check_at`, `complete_checks`, `last_complete_at` | When the latest check arrived, how many complete ones did, and when the latest of those did |
@@ -566,9 +580,9 @@ Returns `EvaluateResult`. Throws `SentinelError` when `token` is missing, empty 
 | `loginSucceeded` | `loginSucceeded` | With `login`: `true` or `false` |
 | `succeeded` | `succeeded` | With `password_change` or `verification`: `true` or `false` (absent means pending) |
 
-- `fingerprintEventId` — requests device signals (tampering, automation, emulator, …). When the device is identified, `device.times_seen`, `device.first_seen` and `device.returning` describe its retained sightings across Maskbreak, not just your account. These records are pruned after 90 days of inactivity; `first_seen` is not necessarily the device's lifetime first visit.
+- `fingerprintEventId` — requests device signals (tampering, automation, emulator, …). `device.visitor_id` is a random ID for this browser in your workspace; it ends when the visitor clears the browser's storage. `device.times_seen`, `device.first_seen` and `device.returning` count that ID in your workspace (before 24 December 2026 across all customers). These records are pruned after 90 days of inactivity.
 - `accountId` — your own user id for this session (take it from your server-side session, never from a form field); with an identified device, enables customer-scoped account linking (`device.linked_accounts` / `device.multi_account`). With a live key the response also carries the `account` object (the account network, since 18 October 2026): devices this account used in 24 hours and 90 days, your accounts on this device in 24 hours, `new_device` for a returning account, and how many of your other accounts it shares a device with. Its reasons `account_new_device` and `account_many_devices` inform only; `device_many_accounts` (3+ of your accounts on one device within 24 hours) raises an allow to review. Links are keyed hashes and never cross customers; the account network also keeps your accountId encrypted so your console can show which accounts are linked. Both are pruned 90 days after last use. At sign-in, send it once the credential was accepted, or with `event: 'login'` and `loginSucceeded`: since 5 November 2026 a check with `event` `login`, `verification` or `password_change` whose `loginSucceeded` (or `succeeded`) is not `true` counts as a sign-in attempt, which adds nothing to the account's own devices or connected accounts.
-- New `device.customer_history` reports distinct verified events, first/latest visit and associated account counts **only for your customer account** over a rolling 90-day window. Fresh live-key events start this history; test keys and duplicate event submissions do not add to it. Derive `accountId` from your backend's authenticated session, never a browser-claimed account ID. Shared devices are not automatically fraud. Legacy fields above retain their meanings.
+- New `device.customer_history` reports distinct verified events, first/latest visit and associated account counts **only for your customer account** over a rolling 90-day window. Fresh live-key events start this history; test keys and duplicate event submissions do not add to it. Derive `accountId` from your backend's authenticated session, never a browser-claimed account ID. Shared devices are not automatically fraud.
 - `email` — adds `email.disposable` to the response. A disposable domain raises `allow` to `review` by default.
 
 A check sent without `fingerprintEventId` skips device checks for automation,
@@ -583,10 +597,16 @@ The standard loader includes Mask ID on every eligible live check.
 Pass `token`, `fingerprintEventId` and the unchanged `browserProbe` from
 `Sentinel.collect()` to `evaluate()`. Read
 `result.device?.mask_id` and `result.device?.mask_id_basis`.
-Both fields can be absent if device evidence is unavailable. A `graphics`
-profile can match across browsers. The `browser` fallback is browser-specific.
-Compare IDs only within one workspace, project and HTTPS origin. Similar
-devices can match, so never use Mask ID to authorize a visitor.
+Both fields can be absent if device evidence is unavailable. An ID from
+`graphics` can match across browsers. The `browser` fallback is
+browser-specific. Compare IDs only within one workspace, project and HTTPS
+origin.
+
+`result.device?.mask_id_exact` is `true` when the ID stands for one computer or
+phone, whichever browser it uses. `result.device?.mask_id_browsers` then lists
+the browsers seen on it, such as `["Chrome", "Safari"]`. When it is `false`,
+similar devices can share the ID. Several people can use one device, so never
+use Mask ID to authorize a visitor.
 
 `result.device?.mask_id_times_seen` counts verified visits with this Mask ID
 in the past 90 days, including this visit. Each event counts once, even on
@@ -628,7 +648,7 @@ await sentinel.evaluate({ token: 'test_clean' }); // → decision: 'allow' path
 ```
 
 - **No account yet?** The public sandbox key `sk_test_sandbox` answers the same `test_*` tokens with the same shapes — no signup, nothing stored.
-- **CI / staging with real traffic:** every account also has a personal `sk_test_…` key (Settings → API keys) that runs the live detection — device intelligence, your rules and exception pins (the account network does not run for it, and it adds nothing to `times_seen` or `linked_accounts`, which its answers leave out). Its events are marked test, kept out of your stats and never fire webhooks; its checks count toward the monthly allowance (the fixed `test_*` tokens and `sk_test_sandbox` do not). It is exempt from the account's IP allowlist.
+- **CI / staging with real traffic:** every account also has a personal `sk_test_…` key (Settings → API keys) that runs the live detection — the device check, your rules and exception pins (the account network does not run for it, and it adds nothing to `times_seen` or `linked_accounts`, which its answers leave out). Its events are marked test, kept out of your stats and never fire webhooks; its checks count toward the monthly allowance (the fixed `test_*` tokens and `sk_test_sandbox` do not). It is exempt from the account's IP allowlist.
 
 ## Rate limits
 
@@ -658,8 +678,10 @@ The package includes `EvaluateResult`, `DeviceIntel`, `EvaluateDetails`, `Sentin
 Use `email.disposable` for the disposable-domain check. The deprecated `AccountTakeover`, `AccountEvent`, `PhoneIntelligence` and email scoring fields remain available for reading historical responses.
 
 ```ts
-import Sentinel, { EvaluateResult, SetupStatus } from '@sentinelsup/sdk';
+import Sentinel, { type EvaluateResult, type SetupStatus } from '@sentinelsup/sdk';
 ```
+
+In a CommonJS file, write `import Sentinel = require('@sentinelsup/sdk')`. The types are then `Sentinel.EvaluateResult` and so on.
 
 ## What Maskbreak detects
 
