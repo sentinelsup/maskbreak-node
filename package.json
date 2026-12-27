@@ -25,11 +25,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sentinelsup/maskbreak-node.git"
+    "url": "git+https://github.com/maskbreak-labs/maskbreak-node.git"
   },
   "homepage": "https://maskbreak.com",
   "bugs": {
-    "url": "https://github.com/sentinelsup/maskbreak-node/issues"
+    "url": "https://github.com/maskbreak-labs/maskbreak-node/issues"
   },
   "author": "Sentinel Edge Networks LTD <support@maskbreak.com>",
   "license": "MIT",
