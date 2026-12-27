@@ -689,7 +689,7 @@ Visitor checks can identify VPNs, proxies and cloud hosting. When known, the res
 
 ## Related
 
-- **Python SDK** — [`maskbreak`](https://github.com/maskbreak/maskbreak-python) on PyPI
+- **Python SDK** — [`maskbreak`](https://github.com/sentinelsup/maskbreak-python) on PyPI
 - [Test your connection](https://maskbreak.com/#scanner)
 
 ## License
