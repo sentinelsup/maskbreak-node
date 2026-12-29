@@ -6,18 +6,14 @@
  *   const Sentinel = require('@sentinelsup/sdk');
  *   const sentinel = new Sentinel();   // reads MASKBREAK_API_KEY from the env
  *   let result = null;   // evaluate() throws without a token or when the API fails
- *   try { result = await sentinel.evaluate({ token }); } catch (err) { console.log(err.message); }
+ *   try { result = await sentinel.evaluate({ token, fingerprintEventId }); } catch (err) { console.log(err.message); }
  *   if (result && result.decision === 'block') return res.status(403).end();
  */
 
 const DEFAULT_ENDPOINT = 'https://maskbreak.com';
 
-// Sent on every request, as the Python and PHP SDKs send theirs
-// (sentinel-python/…, sentinel-php/…), so this SDK's calls are not just Node's
-// default "node". The version is read from package.json, which npm always
-// ships, rather than written here: a hand-written one drifted in the MCP
-// package. A runtime without require (a sandbox, an odd bundler) sends the
-// name alone.
+// Read the shipped version to keep the User-Agent in sync with the package.
+// Sandboxes without require send the SDK name alone.
 const USER_AGENT = (() => {
     if (typeof require !== 'function') return 'sentinel-node';
     const { version } = require('./package.json');
@@ -51,12 +47,8 @@ function apiKeyFromEnv() {
 // stay out of the request.
 const given = value => value !== undefined && value !== null && value !== '';
 
-// POST /v1/evaluate reads a token that is blank after String.prototype.trim()
-// (a space, a tab, a line break, U+00A0, U+FEFF, ...) as no token at all and
-// answers it with the degraded allow it gives a missing one. Such a token is
-// missing here too (0.5.2): the visitor chooses that field's value, and a space
-// must not turn the refusal of a missing token into an allow. A real token is
-// sent unchanged.
+// Visitors control this field. Match the API's missing-token check so spaces
+// cannot satisfy it, and send nonblank tokens unchanged.
 const blankToken = value => typeof value === 'string' && value.trim() === '';
 
 // Action labels recorded with a check. Reject unknown names before sending.
@@ -147,9 +139,7 @@ function evaluateBody(input) {
         }
         body.projectId = pid;
     }
-    for (const name of ['reason', 'verificationType', 'verifiedEvent']) {
-        if (picked[name]) body[name] = picked[name];
-    }
+    Object.assign(body, picked);
     return { body, accountEvent };
 }
 
@@ -245,6 +235,8 @@ class Sentinel {
         try {
             res = await fetch(`${this.endpoint}${path}`, {
                 ...init,
+                // Never replay an evaluation or send credentials to a new URL.
+                redirect: 'manual',
                 headers: {
                     'Authorization': `Bearer ${this.apiKey}`,
                     'User-Agent': USER_AGENT,
@@ -260,12 +252,19 @@ class Sentinel {
             throw new SentinelError(`Sentinel: network error — ${this._scrub(err && err.message)}`);
         }
 
+        if (res.status >= 300 && res.status < 400) {
+            clearTimeout(abortTimer);
+            controller.abort();
+            // Neither the Location nor the response body belongs in logs.
+            throw new SentinelError(`Sentinel: refused HTTP ${res.status} redirect. Use the final API endpoint.`,
+                { status: res.status, body: null });
+        }
+
         // Body read stays under the abort timer too — otherwise a stalled
         // response body hangs the call far past timeoutMs.
         let json;
         try { json = await res.json(); } catch (err) {
             if (err && err.name === 'AbortError') {
-                clearTimeout(abortTimer);
                 throw new SentinelError(`Sentinel: request timed out after ${this.timeoutMs}ms`);
             }
             const message = res.ok ? 'invalid JSON response from API'
@@ -384,11 +383,10 @@ class Sentinel {
     }
 }
 
-Sentinel.SentinelError = SentinelError;
 module.exports = Sentinel;
+module.exports.SentinelError = SentinelError;
 module.exports.default = Sentinel;
 module.exports.Sentinel = Sentinel;
-module.exports.SentinelError = SentinelError;
 
 /**
  * @typedef {object} EvaluateResult

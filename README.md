@@ -66,7 +66,7 @@ const Sentinel = require('@sentinelsup/sdk');
 const sentinel = new Sentinel(); // reads MASKBREAK_API_KEY from the environment
 
 // Start in watch mode: log Maskbreak's answer and let everyone through.
-// When Events look right, set MASKBREAK_MODE=enforce and redeploy.
+// When the Visit log looks right, set MASKBREAK_MODE=enforce and redeploy.
 const MODE = process.env.MASKBREAK_MODE || 'watch';
 
 // evaluate() refuses to send without the network token. In watch mode a
@@ -115,7 +115,7 @@ app.post('/signup', async (req, res, next) => {
 
 **3. Submit your form once.** Run your app where you can open the page, on
 your computer or on your site, and submit the form once. The first check then
-appears in the dashboard (Integration tab and Events), and
+appears in the dashboard (Get started page and Visit log), and
 [`sentinel.setupStatus()`](#check-your-setup) says whether it arrived complete
 and what to fix.
 
@@ -130,6 +130,13 @@ Get a free API key (no credit card) at [maskbreak.com/signup](https://maskbreak.
 Since v0.3.3, `new Sentinel()` without a key reads `MASKBREAK_API_KEY` from the environment; the older `SENTINEL_KEY` and `SENTINEL_API_KEY` names are still read as fallbacks.
 
 ## What's new
+
+### 0.6.2
+
+The SDK rejects HTTP redirects for both evaluation and setup. If you set a
+custom endpoint, use the final API base URL. A redirect raises a
+`SentinelError` with its HTTP status and a null body. The SDK never sends
+the key or the evaluation to the redirect destination.
 
 ### 0.6.1
 
@@ -155,7 +162,7 @@ the event on the server.
 
 ### 0.5.6
 
-Use `checkout` or `account_recovery` as the event on a browser-backed check. The Events dashboard and CSV export can filter checks by these actions. Set the event from the handler processing the request.
+Use `checkout` or `account_recovery` as the event on a browser-backed check. The Visit log and its CSV export can filter checks by these actions. Set the event from the handler processing the request.
 
 ### 0.5.5
 
@@ -244,25 +251,9 @@ compatibility with 0.1.0 integrations.
 
 ## Frontend setup
 
-One script loads the network and device checks. Replace `YOUR_SITE_ID` with
-the public site ID for this hostname from the [quick start](#quick-start).
-
-```html
-<script async src="https://maskbreak.com/assets/sentinel.js" data-site="YOUR_SITE_ID"></script>
-
-<!-- class="monocle-enriched" on the form itself, never on an input -->
-<form class="monocle-enriched" id="checkout-form">
-  <!-- The SDK fills in:
-       <input type="hidden" name="monocle"     value="eyJ...">  (network)
-       <input type="hidden" name="sentinel_fp" value="a1b2..."> (device)
-       <input type="hidden" name="sentinel_probe" value="..."> (browser evidence)
-       <input type="hidden" name="sentinel_tz" value="Europe/Tallinn"> -->
-</form>
-```
-
-If your site sends a Content-Security-Policy header (helmet's default policy
-does), it must allow the SDK's hosts or the browser blocks the script:
-[the list in the integration guide](https://maskbreak.com/integrate.md#content-security-policy).
+See the [quick start](#quick-start) for the script, CSP settings, POST form
+and field mappings. Only marked forms get hidden fields. Put
+`class="monocle-enriched"` on the `<form>` itself, never on an input.
 
 A form your JavaScript submits collects the same evidence and sends it to your
 backend. `collect()` waits at most 5 seconds for the device check
@@ -282,7 +273,7 @@ fetch('/checkout', {
 ## Examples
 
 The examples below act on the decision, so they belong after the quick
-start's watch mode, once Events look right. `evaluate()` throws when the
+start's watch mode, once the Visit log looks right. `evaluate()` throws when the
 browser sent no token (outside the [account events](#account-events)) or the
 API cannot be reached, so every handler below catches it. In Express 4 an async handler's uncaught error is an unhandled
 rejection, which ends the whole Node process, not just the request. The
@@ -682,6 +673,8 @@ import Sentinel, { type EvaluateResult, type SetupStatus } from '@sentinelsup/sd
 ```
 
 In a CommonJS file, write `import Sentinel = require('@sentinelsup/sdk')`. The types are then `Sentinel.EvaluateResult` and so on.
+
+To pass the library on from a file of your own, name each export, as in `export { Sentinel, SentinelError, type EvaluateResult } from '@sentinelsup/sdk'`. TypeScript refuses `export *` here.
 
 ## What Maskbreak detects
 

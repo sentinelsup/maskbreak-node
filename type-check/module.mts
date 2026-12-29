@@ -14,5 +14,8 @@ export const setup = (): Promise<SetupStatus> => (same || alsoSame).setupStatus(
 export const status = (error: unknown): number | undefined => error instanceof SentinelError ? error.status : undefined;
 export const fixture: boolean = Sentinel.isFixtureAnswer(null);
 
+// Another file can pass the library on by name. `export *` ends in TS2498, because index.d.ts uses `export =`.
+export { Sentinel, SentinelError, type EvaluateResult, default } from '@sentinelsup/sdk';
+
 // @ts-expect-error A misspelled field is refused.
 client.evaluate({ token: 'test_clean', evnt: 'signup' });

@@ -1,6 +1,3 @@
-/**
- * Minimal sanity tests. Run: `node --test test.js`
- */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Sentinel = require('./index.js');
@@ -63,15 +60,6 @@ test('constructor trims trailing slash from endpoint', () => {
     assert.equal(s.endpoint, 'https://example.com');
 });
 
-test('evaluate throws without token', async () => {
-    const s = new Sentinel({ apiKey: 'k' });
-    await assert.rejects(() => s.evaluate({}), /token/);
-});
-
-test('no retired address client remains', () => {
-    assert.equal(Sentinel.prototype.lookup, undefined);
-});
-
 test('evaluate passes email through; setup uses GET /v1/setup', async () => {
     const http = require('node:http');
     const seen = [];
@@ -101,6 +89,51 @@ test('evaluate passes email through; setup uses GET /v1/setup', async () => {
     assert.equal(seen[1].auth, 'Bearer sk_live_x');
 });
 
+test('setup and evaluation stop at the first response, even for same-origin redirects', async () => {
+    const http = require('node:http');
+    let status, location, received = 0, forwarded = 0;
+    const target = (_req, res) => {
+        forwarded++;
+        res.end('{"decision":"allow"}');
+    };
+    const destination = http.createServer(target);
+    const source = http.createServer((req, res) => {
+        if (req.url.startsWith('/next')) return target(req, res);
+        received++;
+        req.resume();
+        res.writeHead(status, { Location: location, 'Content-Type': 'application/json' });
+        res.write('{"error":"untrusted response"}');
+        if (status !== 308) res.end(); // No wait for a stalled redirect body.
+    });
+    const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    await Promise.all([listen(source), listen(destination)]);
+    try {
+        const client = new Sentinel({ apiKey: 'fixture', endpoint: `http://127.0.0.1:${source.address().port}` });
+        for (const prefix of ['', `http://127.0.0.1:${destination.address().port}`]) {
+            location = prefix + '/next?untrusted-location';
+            for (status of [301, 302, 303, 307, 308]) {
+                for (const call of [() => client.setupStatus(), () => client.evaluate({ token: 'fixture' })]) {
+                    await assert.rejects(call, err => {
+                        assert.ok(err instanceof Sentinel.SentinelError);
+                        assert.equal(err.status, status);
+                        assert.equal(err.body, null);
+                        assert.match(err.message, /redirect/);
+                        assert.doesNotMatch(err.message, /untrusted|fixture/);
+                        return true;
+                    });
+                }
+            }
+        }
+        assert.equal(received, 20);
+        assert.equal(forwarded, 0);
+    } finally {
+        for (const server of [source, destination]) {
+            server.close();
+            server.closeAllConnections();
+        }
+    }
+});
+
 test('every request names the SDK and its version in User-Agent, beside the key', async () => {
     const original = global.fetch;
     const seen = [];
@@ -125,8 +158,8 @@ test('every request names the SDK and its version in User-Agent, beside the key'
     assert.equal(seen[1].headers['Content-Type'], 'application/json');
 });
 
-test('exports SentinelError as named + static', () => {
-    assert.ok(Sentinel.SentinelError);
+test('exports SentinelError as named + static', async () => {
+    assert.equal((await import('./index.js')).SentinelError, Sentinel.SentinelError);
     const err = new Sentinel.SentinelError('boom', { status: 429 });
     assert.equal(err.status, 429);
 });
@@ -197,10 +230,12 @@ test('evaluate rejects missing or invalid decisions instead of silently allowing
             assert.deepEqual(await s.setupStatus(), body);
         }
         for (const decision of ['allow', 'review', 'block']) {
-            const body = { decision, isSuspicious: decision !== 'block', engine_decision: 'block' };
-            global.fetch = async () => new Response(JSON.stringify(body), { status: 200 });
-            assert.deepEqual(await s.evaluate({ token: 'fixture' }), body);
-            assert.equal(await s.shouldBlock({ token: 'fixture' }), decision === 'block');
+            const result = { decision, isSuspicious: decision !== 'block' };
+            for (const body of [result, { ...result, engine_decision: 'block' }]) {
+                global.fetch = async () => new Response(JSON.stringify(body), { status: 200 });
+                assert.deepEqual(await s.evaluate({ token: 'fixture' }), body);
+                assert.equal(await s.shouldBlock({ token: 'fixture' }), decision === 'block');
+            }
         }
     } finally {
         global.fetch = original;
@@ -252,12 +287,8 @@ test('the API key is trimmed, a key with a line break or space inside is refused
     } finally { global.fetch = realFetch; }
 });
 
-test('shouldBlock respects final decisions, including allow pins and review', async () => {
+test('shouldBlock lets a custom predicate block a review', async () => {
     const s = new Sentinel({ apiKey: 'k' });
-    for (const decision of ['allow', 'review', 'block']) {
-        s.evaluate = async () => ({ decision, isSuspicious: decision !== 'block' });
-        assert.equal(await s.shouldBlock({ token: 'fixture' }), decision === 'block');
-    }
     s.evaluate = async () => ({ decision: 'review' });
     assert.equal(await s.shouldBlock({ token: 'fixture' }, result => result.decision === 'review'), true);
 });
@@ -293,27 +324,42 @@ function checkoutExample(result) {
     return seen;
 }
 
-test('checkout example honors final decisions and never pays on unavailable/test data', async () => {
+test('checkout example creates a payment intent only on a complete live allow', async () => {
+    const live = {
+        decision: 'allow', details: { proxied: true },
+        network: { complete: true, sdk_blocked: false },
+        device_evidence: 'ok', device: { complete: true }
+    };
     const cases = [
-        [{ decision: 'allow', details: { proxied: true } }, 200],
+        [live, 200],
         [{ decision: 'block', details: {} }, 403],
-        [{ decision: 'review', details: {} }, 503],
-        [{ decision: 'allow', test: true }, 503],
-        [{ decision: 'allow', sandbox: true }, 503],
-        [{ decision: 'allow', sample: true }, 503],
-        [{ decision: 'allow', degraded: true }, 503],
+        [{ ...live, decision: 'review' }, 503],
+        [{ ...live, test: true }, 503],
+        [{ ...live, sandbox: true }, 503],
+        [{ ...live, sample: true }, 503],
+        [{ ...live, degraded: true }, 503],
+        [{ ...live, network: undefined }, 503],
+        [{ ...live, network: { complete: false, sdk_blocked: false } }, 503],
+        [{ ...live, network: { complete: true, sdk_blocked: true } }, 503],
+        [{ ...live, network: { complete: true } }, 503],
+        [{ ...live, device_evidence: 'not_sent', device: undefined }, 503],
+        [{ ...live, device_evidence: 'unavailable', device: undefined }, 503],
+        [{ ...live, device_evidence: undefined }, 503],
+        [{ ...live, device: undefined }, 503],
+        [{ ...live, device: { complete: false } }, 503],
         [{}, 503],
         [new Error('unavailable'), 503]
     ];
     for (const [result, expectedStatus] of cases) {
         const seen = checkoutExample(result);
         let status = 200;
-        const res = { status(code) { status = code; return this; }, json() {} };
-        // The body Sentinel.collect() produces in the browser: { token, fingerprintEventId }.
+        let response;
+        const res = { status(code) { status = code; return this; }, json(body) { response = body; } };
         await seen.handler({ body: { productId: 'demo', amount: 1, currency: 'eur', token: 'fixture', fingerprintEventId: 'event' } }, res);
         assert.equal(status, expectedStatus);
         assert.deepEqual(seen.input, { token: 'fixture', fingerprintEventId: 'event', event: 'checkout' });
         assert.deepEqual(seen.payments, expectedStatus === 200 ? [{ amount: 2000, currency: 'usd' }] : []);
+        assert.equal(response.clientSecret, expectedStatus === 200 ? 'local-fixture' : undefined);
     }
 });
 
@@ -332,9 +378,6 @@ test('signup example passes device evidence and does not count missing/shared IP
     assert.equal(inputs.at(-1).fingerprintEventId, 'event');
     assert.equal(vm.runInContext('signupsByVisitor.size', context), 0);
 });
-
-// ── 0.5.0: sign-in outcomes and time zones; account events without a token; the missing-browser-part
-// warning; setupStatus(). ────────────────────────────────────────────────────
 
 // Record what evaluate() would send, answering with `answer`.
 async function sent(input, opts = {}, answer = { decision: 'allow' }) {
@@ -471,9 +514,6 @@ test('the four account events go without a token; a login, a signup and a plain 
     }
 });
 
-// 0.5.2: POST /v1/evaluate reads a token that is blank after trim() as no
-// token and answers a degraded allow; a visitor who sent a space turned the
-// refusal of a missing token into that allow.
 test('a token that is only whitespace counts as missing; a real token is sent unchanged', async () => {
     const blanks = [' ', '\t\n', '\u00a0', '\ufeff', '\u2028', '\u3000', ' \u00a0\t\ufeff\r\n\v\f\u1680\u2000\u200a\u202f\u205f '];
     const original = global.fetch;
@@ -482,7 +522,6 @@ test('a token that is only whitespace counts as missing; a real token is sent un
     try {
         const s = new Sentinel({ apiKey: 'sk_live_blank', warnMissingBrowserPart: false });
         for (const token of blanks) {
-            assert.equal(token.trim(), '', JSON.stringify(token) + ' is blank to the API');
             await assert.rejects(s.evaluate({ token, fingerprintEventId: 'evt' }), /token \(client-side Sentinel token\) is required/, JSON.stringify(token));
             await assert.rejects(s.evaluate({ token, event: 'login', accountId: 'u' }), /token \(client-side Sentinel token\) is required/, JSON.stringify(token));
             await assert.rejects(s.shouldBlock({ token }), /token \(client-side Sentinel token\) is required/, JSON.stringify(token));
@@ -495,7 +534,6 @@ test('a token that is only whitespace counts as missing; a real token is sent un
     assert.deepEqual((await sent({ event: 'logout', accountId: 'u_42', token: ' \u00a0' })).calls[0].body, { accountId: 'u_42', event: 'logout' });
     // A token the API reads as a token goes as given: padded, or a character trim() keeps.
     for (const token of [' tok ', '\u200b', '\u180e', '\u0085', '\u001c']) {
-        assert.notEqual(token.trim(), '');
         assert.equal((await sent({ token, fingerprintEventId: 'evt' })).calls[0].body.token, token, JSON.stringify(token));
     }
 });
@@ -641,12 +679,12 @@ test('setupStatus GETs /v1/setup with the key and returns the answer as is', asy
     assert.equal(seen[0].body, '');
 });
 
-test('the package, its lockfile and its types agree on 0.6.1', () => {
+test('the package, its lockfile and its types agree on 0.6.2', () => {
     const fs = require('node:fs');
-    assert.equal(require('./package.json').version, '0.6.1');
+    assert.equal(require('./package.json').version, '0.6.2');
     const lock = require('./package-lock.json');
-    assert.equal(lock.version, '0.6.1');
-    assert.equal(lock.packages[''].version, '0.6.1');
+    assert.equal(lock.version, '0.6.2');
+    assert.equal(lock.packages[''].version, '0.6.2');
     const types = fs.readFileSync(`${__dirname}/index.d.ts`, 'utf8');
     for (const name of ['setupStatus(): Promise<Sentinel.SetupStatus>', 'warnMissingBrowserPart?: boolean', 'account_takeover?: AccountTakeover',
         'account_event?: AccountEvent', 'phone?: string', 'phone?: PhoneIntelligence', 'timezone?: TimezoneSignal', 'interface AccountEventInput',

@@ -33,7 +33,9 @@ app.post('/checkout', async (req, res) => {
         if (result.decision === 'block') {
             return res.status(403).json({ error: 'Payment declined.' });
         }
-        if (result.test || result.sandbox || result.sample || result.degraded || result.decision !== 'allow') {
+        if (result.test || result.sandbox || result.sample || result.degraded || result.decision !== 'allow' ||
+            result.network?.complete !== true || result.network.sdk_blocked !== false ||
+            result.device_evidence !== 'ok' || result.device?.complete !== true) {
             return res.status(503).json({ error: 'Payment requires additional verification.' });
         }
     } catch (err) {

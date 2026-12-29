@@ -16,8 +16,7 @@ async function handleSignup({ token, fingerprintEventId }) {
 
     // Do not merge unrelated users behind a shared or missing IP into one device.
     if (!visitorId) throw new Error('Device check unavailable — retry or use a separate verification step');
-    const identity = visitorId;
-    const prior = signupsByVisitor.get(identity) || 0;
+    const prior = signupsByVisitor.get(visitorId) || 0;
 
     if (prior >= 3) {
         throw new Error(`Signup blocked — device has already created ${prior} accounts`);
@@ -26,7 +25,7 @@ async function handleSignup({ token, fingerprintEventId }) {
         throw new Error('Signup blocked — high-risk session');
     }
 
-    signupsByVisitor.set(identity, prior + 1);
+    signupsByVisitor.set(visitorId, prior + 1);
     console.log('✓ Accepted signup');
 }
 
