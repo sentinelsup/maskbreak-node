@@ -6,6 +6,11 @@ Trace a signup from an Express route to a server-side decision. The client uses 
 
 ## Install
 
+**Upgrading an older app?** Versions 0.1.0, 0.1.1, 0.1.2, 0.2.1 and 0.3.0
+default to the former `sntlhq.com` domain. Upgrade to 0.6.2 or newer before
+using a live key. Check your endpoint settings and replace any `lookup()`
+call with the [visitor check](#quick-start).
+
 ```sh
 npm install @sentinelsup/sdk
 ```
