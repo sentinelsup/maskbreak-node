@@ -4,8 +4,8 @@ declare class Sentinel {
      *  for the four account events in AccountEventInput), for a value the API would
      *  ignore or misread, and when the API fails. */
     evaluate(input: Sentinel.EvaluateInput | Sentinel.AccountEventInput): Promise<Sentinel.EvaluateResult>;
-    /** GET /v1/setup (since 0.5.0): after you submit your form once, whether that check
-     *  arrived complete and what to fix. The answer is returned as the API sends it. */
+    /** GET /v1/setup (since 0.5.0). A project key checks the latest matching live visit.
+     *  A workspace key returns history across the workspace. */
     setupStatus(): Promise<Sentinel.SetupStatus>;
     /** Runs evaluate() and returns a boolean; throws SentinelError like evaluate()
      *  (no token, API failure). Default predicate (since 0.3.0):
@@ -497,7 +497,7 @@ declare namespace Sentinel {
         event: TokenlessEvent;
     }
 
-    /** What the latest check showed (GET /v1/setup): waiting (no check in the last 7 days, and none complete before), complete
+    /** What the latest check showed (GET /v1/setup): waiting (no recent match or past workspace success), complete
      *  (both parts, live key), missing_network (no network token), network_unavailable
      *  (a token that could not be read), missing_device (no device check result),
      *  device_unavailable (a result that could not be read), test_mode (a test
@@ -511,10 +511,23 @@ declare namespace Sentinel {
         | 'device_unavailable' | 'test_mode' | 'test_complete' | 'ip_restricted' | 'rate_limited'
         | 'monthly_quota_exceeded' | 'request_failed';
 
+    /** A project key automatically selects form scope. Check the event, origin and time of your submission. */
+    export type SetupVerification =
+        | { scope: 'workspace'; state: 'unscoped' | 'stale' }
+        | {
+            scope: 'form';
+            state: 'pending' | 'stale' | 'incomplete' | 'verified';
+            project_id: number | null;
+            event: 'signup' | 'login' | 'checkout' | null;
+            origin: string | null;
+        };
+
     /** GET /v1/setup (since 0.5.0): whether your checks arrive complete, and what to fix. */
     export interface SetupStatus {
         status: SetupStatusCode;
-        /** At least one complete live-key check has arrived, ever. */
+        verification?: SetupVerification;
+        /** Form scope requires the latest matching live check to be complete and less than seven days old.
+         *  Workspace scope reports whether any live check was ever complete. */
         complete: boolean;
         /** What the latest check showed, in words. */
         message: string;
@@ -522,6 +535,7 @@ declare namespace Sentinel {
         next_step: string | null;
         /** ISO 8601 time of the latest check, or null. */
         last_check_at: string | null;
+        /** Complete checks among the last 48 matching live checks in seven days, or the workspace lifetime total. */
         complete_checks: number;
         /** ISO 8601 time of the latest complete check, or null. */
         last_complete_at: string | null;

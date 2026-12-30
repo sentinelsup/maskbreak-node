@@ -12,6 +12,14 @@ const signupsByVisitor = new Map();
 
 async function handleSignup({ token, fingerprintEventId }) {
     const result = await sentinel.evaluate({ event: 'signup', token, fingerprintEventId });
+    if (result.degraded || Sentinel.isFixtureAnswer(result)) {
+        throw new Error('A live check is required');
+    }
+    if (result.decision === 'block') {
+        throw new Error('Signup blocked — high-risk session');
+    }
+    // Complete a separate verification step for review before accepting or counting a signup.
+    if (result.decision !== 'allow') throw new Error('Additional verification required');
     const visitorId = result.device && result.device.visitor_id;
 
     // Do not merge unrelated users behind a shared or missing IP into one device.
@@ -21,10 +29,6 @@ async function handleSignup({ token, fingerprintEventId }) {
     if (prior >= 3) {
         throw new Error(`Signup blocked — device has already created ${prior} accounts`);
     }
-    if (result.decision === 'block') {
-        throw new Error('Signup blocked — high-risk session');
-    }
-
     signupsByVisitor.set(visitorId, prior + 1);
     console.log('✓ Accepted signup');
 }

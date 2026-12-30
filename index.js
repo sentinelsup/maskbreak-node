@@ -348,10 +348,9 @@ class Sentinel {
 
     /**
      * Whether your integration's checks arrive complete, and what to fix next
-     * (GET /v1/setup, since 0.5.0). Submit your form once, then call it: it
-     * says whether that check arrived with both parts and, when not, what to
-     * change. Works with the live key and the test key. The answer is returned
-     * as the API sends it.
+     * (GET /v1/setup, since 0.5.0). A project key checks the latest matching
+     * live visit. A workspace key returns history across the workspace.
+     * The answer is returned as the API sends it.
      *
      * @returns {Promise<SetupStatus>}
      */
@@ -479,11 +478,12 @@ module.exports.Sentinel = Sentinel;
 /**
  * @typedef {object} SetupStatus
  * @property {'waiting'|'complete'|'missing_network'|'network_unavailable'|'missing_device'|'device_unavailable'|'test_mode'|'test_complete'|'ip_restricted'|'rate_limited'|'monthly_quota_exceeded'|'request_failed'} status — what the latest check showed
- * @property {boolean} complete — at least one complete live-key check ever
+ * @property {import('./index').SetupVerification} [verification] — scope and freshness of the check
+ * @property {boolean} complete — latest matching live check complete within seven days for form scope, any complete live check for workspace history
  * @property {string} message — what the latest check showed, in words
  * @property {string|null} next_step — what to do next, or null
  * @property {string|null} last_check_at — ISO time of the latest check
- * @property {number} complete_checks
+ * @property {number} complete_checks — among the last 48 matching live checks in seven days, or the workspace lifetime total
  * @property {string|null} last_complete_at — ISO time of the latest complete check
  * @property {{confirmed: boolean, origin: string|null}} website
  * @property {{origin: string, at: string, verified?: false}|null} script_seen — unverified page report for the confirmed website

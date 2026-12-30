@@ -11,6 +11,13 @@ const input: EvaluateInput = { token: 'test_clean', event: 'signup' };
 export const check = (): Promise<EvaluateResult> => client.evaluate(input);
 export const decision = async (): Promise<'allow' | 'review' | 'block'> => (await check()).decision;
 export const setup = (): Promise<SetupStatus> => (same || alsoSame).setupStatus();
+export function verifiedSignup(result: SetupStatus, project: number, origin: string): boolean {
+    const v = result.verification;
+    return v?.scope === 'form' && v.state === 'verified' && v.project_id === project
+        && v.event === 'signup' && v.origin === origin;
+}
+// @ts-expect-error Workspace history cannot verify a particular form.
+const invalid: SetupStatus['verification'] = { scope: 'workspace', state: 'verified' };
 export const status = (error: unknown): number | undefined => error instanceof SentinelError ? error.status : undefined;
 export const fixture: boolean = Sentinel.isFixtureAnswer(null);
 

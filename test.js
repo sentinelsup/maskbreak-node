@@ -368,7 +368,10 @@ test('signup example passes device evidence and does not count missing/shared IP
     const fs = require('node:fs');
     const inputs = [];
     const context = {
-        require: () => class { async evaluate(input) { inputs.push(input); return { decision: 'allow', details: { ip: '192.0.2.1' } }; } },
+        require: () => class {
+            static isFixtureAnswer = Sentinel.isFixtureAnswer;
+            async evaluate(input) { inputs.push(input); return { decision: 'allow', details: { ip: '192.0.2.1' } }; }
+        },
         process: { env: {} }, console: { log() {}, error() {} }
     };
     vm.createContext(context);
@@ -644,6 +647,7 @@ test('setupStatus GETs /v1/setup with the key and returns the answer as is', asy
     const seen = [];
     const answer = {
         status: 'missing_device', complete: true, message: 'A check arrived, but the browser part is missing.',
+        verification: { scope: 'workspace', state: 'unscoped' },
         next_step: 'Send sentinel_fp as fingerprintEventId.', last_check_at: '2026-10-27T10:00:00.000Z',
         complete_checks: 1, last_complete_at: '2026-10-27T09:51:00.000Z', website: { confirmed: true, origin: 'https://shop.example' },
         script_seen: { origin: 'https://shop.example', at: '2026-10-27T09:59:00.000Z', verified: false }, site_id: 'site_0123456789abcdef',
@@ -663,6 +667,11 @@ test('setupStatus GETs /v1/setup with the key and returns the answer as is', asy
     try {
         const endpoint = `http://127.0.0.1:${srv.address().port}`;
         assert.deepEqual(await new Sentinel({ apiKey: 'sk_live_setup', endpoint }).setupStatus(), answer);
+        Object.assign(answer, {
+            complete: false, website: { confirmed: false, origin: null }, script_seen: null,
+            verification: { scope: 'form', state: 'incomplete', project_id: 7, event: 'signup', origin: 'https://shop.example' }
+        });
+        assert.deepEqual(await new Sentinel({ apiKey: 'sk_live_setup', endpoint }).setupStatus(), answer);
         await assert.rejects(new Sentinel({ apiKey: 'sk_live_other', endpoint }).setupStatus(), err => {
             assert.equal(err.status, 401);
             assert.deepEqual(err.body, { error: 'Invalid API Key.' });
@@ -679,14 +688,14 @@ test('setupStatus GETs /v1/setup with the key and returns the answer as is', asy
     assert.equal(seen[0].body, '');
 });
 
-test('the package, its lockfile and its types agree on 0.6.2', () => {
+test('the package, its lockfile and its types agree on 0.6.3', () => {
     const fs = require('node:fs');
-    assert.equal(require('./package.json').version, '0.6.2');
+    assert.equal(require('./package.json').version, '0.6.3');
     const lock = require('./package-lock.json');
-    assert.equal(lock.version, '0.6.2');
-    assert.equal(lock.packages[''].version, '0.6.2');
+    assert.equal(lock.version, '0.6.3');
+    assert.equal(lock.packages[''].version, '0.6.3');
     const types = fs.readFileSync(`${__dirname}/index.d.ts`, 'utf8');
-    for (const name of ['setupStatus(): Promise<Sentinel.SetupStatus>', 'warnMissingBrowserPart?: boolean', 'account_takeover?: AccountTakeover',
+    for (const name of ['setupStatus(): Promise<Sentinel.SetupStatus>', 'verification?: SetupVerification', 'warnMissingBrowserPart?: boolean', 'account_takeover?: AccountTakeover',
         'account_event?: AccountEvent', 'phone?: string', 'phone?: PhoneIntelligence', 'timezone?: TimezoneSignal', 'interface AccountEventInput',
         'mask_id?: string', "mask_id_basis?: 'graphics' | 'browser'", 'mask_id_times_seen?: number',
         'interface NetworkSignals', 'ai_agentic?: boolean', 'ai_crawling?: boolean', 'ai_operator?: string', 'ai_bot_range?:', 'sdk_blocked?: boolean']) {

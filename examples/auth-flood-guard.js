@@ -14,7 +14,7 @@ app.use(helmet());
 app.use(express.json());
 
 const sentinel = new Sentinel({ apiKey: process.env.MASKBREAK_API_KEY });
-// 'watch' (default): log the decision, always continue. 'enforce': only a real allow goes on.
+// 'watch' (default): log and continue. 'enforce': check the verdict and limit repeat attempts.
 const MODE = process.env.MASKBREAK_MODE || 'watch';
 
 // Demo-only, in-memory state. Production needs an atomic store with a TTL (e.g. Redis).
@@ -44,9 +44,13 @@ app.post('/api/login', async (req, res) => {
         return res.status(result && result.decision === 'block' ? 403 : 409).json({ error: 'Verification required.' });
     }
 
-    // 2. Slow down one browser that keeps trying, whatever address it rotates through.
+    // 2. In enforce mode allow up to ten attempts per browser per minute.
+    // A refused attempt never extends the minute.
     const visitorId = result?.device?.visitor_id;
-    if (visitorId) {
+    if (MODE === 'enforce' && visitorId) {
+        if (!attemptsByVisitor.has(visitorId)) {
+            setTimeout(() => attemptsByVisitor.delete(visitorId), 60_000).unref();
+        }
         const attempts = (attemptsByVisitor.get(visitorId) || 0) + 1;
         attemptsByVisitor.set(visitorId, attempts);
         if (attempts > 10) return res.status(429).json({ error: 'Too many attempts. Try again later.' });
