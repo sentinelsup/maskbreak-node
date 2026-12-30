@@ -355,9 +355,9 @@ test('checkout example creates a payment intent only on a complete live allow', 
         let status = 200;
         let response;
         const res = { status(code) { status = code; return this; }, json(body) { response = body; } };
-        await seen.handler({ body: { productId: 'demo', amount: 1, currency: 'eur', token: 'fixture', fingerprintEventId: 'event' } }, res);
+        await seen.handler({ body: { productId: 'demo', amount: 1, currency: 'eur', card: 'private', token: 'fixture', fingerprintEventId: 'event', browserProbe: 'proof', tz: 'UTC' } }, res);
         assert.equal(status, expectedStatus);
-        assert.deepEqual(seen.input, { token: 'fixture', fingerprintEventId: 'event', event: 'checkout' });
+        assert.deepEqual(seen.input, { token: 'fixture', fingerprintEventId: 'event', browserProbe: 'proof', tz: 'UTC', event: 'checkout' });
         assert.deepEqual(seen.payments, expectedStatus === 200 ? [{ amount: 2000, currency: 'usd' }] : []);
         assert.equal(response.clientSecret, expectedStatus === 200 ? 'local-fixture' : undefined);
     }
@@ -376,9 +376,9 @@ test('signup example passes device evidence and does not count missing/shared IP
     };
     vm.createContext(context);
     vm.runInContext(fs.readFileSync(`${__dirname}/examples/signup-guard.js`, 'utf8'), context);
-    await assert.rejects(context.handleSignup({ email: 'fixture@example.com', token: 'fixture', fingerprintEventId: 'event' }), /Device check unavailable/);
-    assert.equal(inputs.at(-1).token, 'fixture');
-    assert.equal(inputs.at(-1).fingerprintEventId, 'event');
+    const readings = { token: 'fixture', fingerprintEventId: 'event', browserProbe: 'proof', tz: 'UTC' };
+    await assert.rejects(context.handleSignup({ ...readings, email: 'fixture@example.com', password: 'private' }), /Device check unavailable/);
+    assert.deepEqual({ ...inputs.at(-1) }, { ...readings, event: 'signup' });
     assert.equal(vm.runInContext('signupsByVisitor.size', context), 0);
 });
 
@@ -398,6 +398,26 @@ async function sent(input, opts = {}, answer = { decision: 'allow' }) {
         global.fetch = original;
     }
 }
+
+test('registered attempts and signup timing survive a retry without other form fields', async () => {
+    const attemptId = '124e4567-e89b-42d3-a456-426614174000';
+    const signupTiming = { browser: 'ios_safari', waitMs: 380 };
+    const expected = { token: 'tok', fingerprintEventId: 'evt', event: 'signup', attemptId, signupTiming };
+    for (let i = 0; i < 2; i++) {
+        const { calls } = await sent({ ...expected, signupTiming: { ...signupTiming, password: 'omit' } });
+        assert.deepEqual(calls.map(c => c.body), [expected]);
+    }
+    for (const event of ['login', 'checkout']) {
+        const input = { token: 'tok', event, attemptId };
+        assert.deepEqual((await sent(input)).calls[0].body, input);
+    }
+    await assert.rejects(sent({ ...expected, event: 'logout' }), /attemptId/);
+    await assert.rejects(sent({ ...expected, attemptId: 'bad' }), /attemptId/);
+    await assert.rejects(sent({ ...expected, event: 'login' }), /signupTiming/);
+    for (const invalid of [{ browser: 'unknown' }, { waitMs: -1 }, { waitMs: 1.5 }, { waitMs: true }]) {
+        await assert.rejects(sent({ ...expected, signupTiming: { ...signupTiming, ...invalid } }), /signupTiming/);
+    }
+});
 
 test('evaluate sends each new field under its API name, and only when given', async () => {
     const full = {
@@ -688,12 +708,12 @@ test('setupStatus GETs /v1/setup with the key and returns the answer as is', asy
     assert.equal(seen[0].body, '');
 });
 
-test('the package, its lockfile and its types agree on 0.6.3', () => {
+test('the package, its lockfile and its types agree on 0.7.0', () => {
     const fs = require('node:fs');
-    assert.equal(require('./package.json').version, '0.6.3');
+    assert.equal(require('./package.json').version, '0.7.0');
     const lock = require('./package-lock.json');
-    assert.equal(lock.version, '0.6.3');
-    assert.equal(lock.packages[''].version, '0.6.3');
+    assert.equal(lock.version, '0.7.0');
+    assert.equal(lock.packages[''].version, '0.7.0');
     const types = fs.readFileSync(`${__dirname}/index.d.ts`, 'utf8');
     for (const name of ['setupStatus(): Promise<Sentinel.SetupStatus>', 'verification?: SetupVerification', 'warnMissingBrowserPart?: boolean', 'account_takeover?: AccountTakeover',
         'account_event?: AccountEvent', 'phone?: string', 'phone?: PhoneIntelligence', 'timezone?: TimezoneSignal', 'interface AccountEventInput',

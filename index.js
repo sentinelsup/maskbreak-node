@@ -57,6 +57,8 @@ const EVENTS = ['login', 'signup', 'password_change', 'verification', 'logout', 
 // it: the API records them without the visit's network token. A login and a
 // signup are visits and still need the token.
 const TOKENLESS_EVENTS = ['password_change', 'verification', 'logout', 'account_change'];
+const ATTEMPT = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const SIGNUP_BROWSERS = ['iphone_safari', 'ios_safari', 'ios_chrome', 'ios_other', 'android_chrome', 'android_other', 'chrome', 'safari', 'firefox', 'other'];
 const CHOICES = {
     event: EVENTS,
     reason: ['user', 'forgot', 'forced'],
@@ -138,6 +140,20 @@ function evaluateBody(input) {
             throw new SentinelError('Sentinel.evaluate: projectId must be a positive integer.');
         }
         body.projectId = pid;
+    }
+    if (given(input.attemptId)) {
+        if (typeof input.attemptId !== 'string' || !ATTEMPT.test(input.attemptId) ||
+            !['signup', 'login', 'checkout'].includes(picked.event)) {
+            throw new SentinelError('Sentinel.evaluate: attemptId requires a registered UUID v4 and its signup, login or checkout event.');
+        }
+        body.attemptId = input.attemptId;
+    }
+    if (given(input.signupTiming)) {
+        const { browser, waitMs } = input.signupTiming;
+        if (picked.event !== 'signup' || !SIGNUP_BROWSERS.includes(browser) || !Number.isSafeInteger(waitMs) || waitMs < 0) {
+            throw new SentinelError('Sentinel.evaluate: signupTiming requires a signup event, browser family and nonnegative integer waitMs.');
+        }
+        body.signupTiming = { browser, waitMs };
     }
     Object.assign(body, picked);
     return { body, accountEvent };
@@ -314,6 +330,8 @@ class Sentinel {
      * @param {string} [input.phone] — deprecated, accepted for compatibility and never sent
      * @param {'login'|'signup'|'password_change'|'verification'|'logout'|'account_change'|'checkout'|'account_recovery'} [input.event] —
      *   action label recorded with the visitor check
+     * @param {string} [input.attemptId] — registered attempt ID for this signup, login or checkout
+     * @param {import('./index').SignupTiming} [input.signupTiming] — optional signup form wait time
      * @param {boolean} [input.loginSucceeded] — with event 'login': whether the credential was right
      * @param {boolean} [input.succeeded] — outcome of a login, password change or verification, overriding loginSucceeded
      * @param {string|number} [input.sessionId] — optional session identifier forwarded for compatibility (at most 256 characters)

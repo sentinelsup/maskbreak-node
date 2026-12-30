@@ -10,8 +10,8 @@ const sentinel = new Sentinel({ apiKey: process.env.MASKBREAK_API_KEY });
 // Demo-only, in-memory state. Production needs an atomic, persistent counter.
 const signupsByVisitor = new Map();
 
-async function handleSignup({ token, fingerprintEventId }) {
-    const result = await sentinel.evaluate({ event: 'signup', token, fingerprintEventId });
+async function handleSignup({ token, fingerprintEventId, browserProbe, tz }) {
+    const result = await sentinel.evaluate({ event: 'signup', token, fingerprintEventId, browserProbe, tz });
     if (result.degraded || Sentinel.isFixtureAnswer(result)) {
         throw new Error('A live check is required');
     }

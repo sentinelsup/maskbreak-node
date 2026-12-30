@@ -6,7 +6,12 @@ import * as all from '@sentinelsup/sdk';
 const client = new Sentinel({ apiKey: 'sk_test_sandbox', timeoutMs: 1000 });
 const same: Sentinel = new Named({ apiKey: 'sk_test_sandbox' });
 const alsoSame: Named = new all.Sentinel({ apiKey: 'sk_test_sandbox' });
-const input: EvaluateInput = { token: 'test_clean', event: 'signup' };
+const input: EvaluateInput = {
+    token: 'tok', event: 'signup', attemptId: '124e4567-e89b-42d3-a456-426614174000',
+    signupTiming: { browser: 'ios_safari', waitMs: 380 }
+};
+// @ts-expect-error The API accepts only the documented browser families.
+const invalidTiming: Sentinel.SignupTiming = { browser: 'unknown', waitMs: 0 };
 
 export const check = (): Promise<EvaluateResult> => client.evaluate(input);
 export const decision = async (): Promise<'allow' | 'review' | 'block'> => (await check()).decision;

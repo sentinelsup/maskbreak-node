@@ -21,7 +21,7 @@ const MODE = process.env.MASKBREAK_MODE || 'watch';
 const attemptsByVisitor = new Map();
 
 app.post('/api/login', async (req, res) => {
-    const { email, password, token, fingerprintEventId } = req.body || {};
+    const { email, password, token, fingerprintEventId, browserProbe, tz } = req.body || {};
     if (!email || !password) return res.status(400).json({ error: 'Missing credentials.' });
 
     // 1. Check before the expensive password verification (bcrypt/argon2).
@@ -29,7 +29,7 @@ app.post('/api/login', async (req, res) => {
     // never waved through. A used-up month continues, logged, until the 1st.
     let result = null, monthUsedUp = false;
     try {
-        if (token) result = await sentinel.evaluate({ event: 'login', token, fingerprintEventId });
+        if (token) result = await sentinel.evaluate({ event: 'login', token, fingerprintEventId, browserProbe, tz });
     } catch (err) {
         console.log('[maskbreak] check unavailable:', err.status || 'unavailable');
         monthUsedUp = err.status === 429 && err.body?.code === 'monthly_quota_exceeded';

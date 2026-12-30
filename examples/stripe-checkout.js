@@ -20,14 +20,14 @@ const sentinel = new Sentinel({ apiKey: process.env.MASKBREAK_API_KEY });
 const catalog = new Map([['demo', { amount: 2000, currency: 'usd' }]]);
 
 app.post('/checkout', async (req, res) => {
-    // { token, fingerprintEventId } is what Sentinel.collect() returns in the browser.
-    const { productId, token, fingerprintEventId } = req.body;
+    // { token, fingerprintEventId, browserProbe, tz } is what Sentinel.collect() returns in the browser.
+    const { productId, token, fingerprintEventId, browserProbe, tz } = req.body;
     const price = catalog.get(productId);
     if (!price) return res.status(400).json({ error: 'Unknown product.' });
 
     // 1. Screen the session BEFORE creating a Stripe payment intent.
     try {
-        const result = await sentinel.evaluate({ event: 'checkout', token, fingerprintEventId });
+        const result = await sentinel.evaluate({ event: 'checkout', token, fingerprintEventId, browserProbe, tz });
 
         // Honor the final decision, including your configured rules and pins.
         if (result.decision === 'block') {

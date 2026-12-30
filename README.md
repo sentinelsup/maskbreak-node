@@ -15,7 +15,7 @@ call with the [visitor check](#quick-start).
 npm install @sentinelsup/sdk
 ```
 
-[First visitor check](#quick-start) · [Signup guard](https://github.com/sentinelsup/maskbreak-node/blob/v0.6.3/examples/signup-guard.js) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
+[First visitor check](#quick-start) · [Signup guard](https://github.com/sentinelsup/maskbreak-node/blob/v0.7.0/examples/signup-guard.js) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
 
 ## Quick start
 
@@ -134,6 +134,11 @@ Get a free API key (no credit card) at [maskbreak.com/signup](https://maskbreak.
 Since v0.3.3, `new Sentinel()` without a key reads `MASKBREAK_API_KEY` from the environment; the older `SENTINEL_KEY` and `SENTINEL_API_KEY` names are still read as fallbacks.
 
 ## What's new
+
+### 0.7.0
+
+- `evaluate()` accepts a registered `attemptId` and optional `signupTiming`.
+- The signup, login and payment examples forward the browser's `browserProbe` and `tz` alongside the token and event ID.
 
 ### 0.6.3
 
@@ -583,6 +588,8 @@ Returns `EvaluateResult`. Throws `SentinelError` when `token` is missing, empty 
 | `email` | `email` | The address the person gave |
 | `tz` | `tz` | The visitor's IANA time zone (since 0.5.0) |
 | `event` | `event` | `login`, `signup`, `password_change`, `verification`, `logout`, `account_change`, `checkout` or `account_recovery` (since 0.5.0) |
+| `attemptId` | `attemptId` | UUID v4 registered by your server with a full-scope live key. Use the matching signup, login or checkout event. A retry must reuse the same ID and inputs. |
+| `signupTiming` | `signupTiming` | Optional on signup. For example, `{ browser: 'ios_safari', waitMs: 380 }` measures whole milliseconds from submit to sending the request. |
 | `loginSucceeded` | `loginSucceeded` | With `login`: `true` or `false` |
 | `succeeded` | `succeeded` | With `password_change` or `verification`: `true` or `false` (absent means pending) |
 

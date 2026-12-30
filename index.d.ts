@@ -435,6 +435,12 @@ declare namespace Sentinel {
     /** The account events evaluate() sends without the network token (since 0.5.0). */
     export type TokenlessEvent = 'password_change' | 'verification' | 'logout' | 'account_change';
 
+    export interface SignupTiming {
+        browser: 'iphone_safari' | 'ios_safari' | 'ios_chrome' | 'ios_other' | 'android_chrome' | 'android_other' | 'chrome' | 'safari' | 'firefox' | 'other';
+        /** Whole milliseconds from submission to sending the signup request. */
+        waitMs: number;
+    }
+
     /** Every field but `token` is optional and sent only when given (not undefined, null
      *  or ''). A value the API would ignore or misread (an unknown event, a non-boolean
      *  loginSucceeded, ...) throws a SentinelError before anything is sent. */
@@ -459,6 +465,10 @@ declare namespace Sentinel {
         phone?: string;
         /** Action label recorded with the check. Read case-insensitively. */
         event?: EvaluateEvent;
+        /** Server-registered UUID v4 for this signup, login or checkout. Reuse the original inputs on retry. */
+        attemptId?: string;
+        /** Optional form timing for a signup. */
+        signupTiming?: SignupTiming;
         /** With event 'login': whether the password (or other credential) was right. Send
          *  failed attempts too. */
         loginSucceeded?: boolean;
